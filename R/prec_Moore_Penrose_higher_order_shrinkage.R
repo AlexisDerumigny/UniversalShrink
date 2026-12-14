@@ -451,58 +451,6 @@ compute_M_MoorePenrose_psmall <- function(
 
 
 
-#' Moore-Penrose higher order shrinkage of the precision matrix
-#' 
-#' This function computes an estimator of the precision matrix by using the
-#' polynomial
-#' \deqn{
-#' \mathbf{S}_{n;HOS}^+=\hat{\alpha}_0^+\mathbf{I}_p 
-#' +\sum_{j=1}^m\hat{\alpha}^+_j(\mathbf{S}^+_n)^j,
-#' }
-#' where \eqn{\hat{\boldsymbol{\alpha}}^{+}(m)
-#' = (\hat{\alpha}_0^+,\hat{\alpha}_1^+, \ldots,\hat{\alpha}_m^+)^\top}
-#' given by
-#' \deqn{
-#' \hat{\boldsymbol{\alpha}}^{+}(m)
-#' = \widehat{\mathbf{M}}^+(m)^{-1} \hat{\mathbf{m}}^+(m)
-#' }  with
-#' \deqn{
-#' \hat{\mathbf{m}}^+(m)=
-#'  \begin{pmatrix}
-#' \hat{q}_1\\
-#' \hat{s}_{1,1}\\
-#' \vdots\\
-#' \hat{s}_{m,1}
-#' \end{pmatrix}
-#' \quad \text{and}\quad
-#' \widehat{\mathbf{M}}^+(m)=\begin{pmatrix}
-#' \hat{q}_2 & \hat{s}_{1,2}  & \ldots & \hat{s}_{m,2} \\
-#' \hat{s}_{1,2}& \hat{s}_{2,2}  & \ldots & \hat{s}_{m+1,2} \\
-#' \vdots&\vdots&\ddots&\vdots\\
-#' \hat{s}_{m,2}& \hat{s}_{m+1,2} & \ldots & \hat{s}_{2m,2}
-#' \end{pmatrix},
-#' } where
-#' \eqn{\mathbf{S}^+_n} is the Moore-Penrose inverse of the sample
-#' covariance matrix and \eqn{\mathbf{I}_p} is the identity matrix of
-#' size \eqn{p}.
-#' The details on the computation of the terms \eqn{\hat q_1}, \eqn{\hat q_2}
-#' and \eqn{s_{i,j}} are given in Theorem 2.5 of Bodnar and Parolya (2025). This
-#'  procedure ensures that the loss 
-#'  \eqn{||\widehat{\boldsymbol{\Pi}}_{MPR}\boldsymbol{\Sigma}-\mathbf{I}_p||^2_F}
-#' is asymptotically minimized with probability one.
-#' 
-#' @template param-X
-#' 
-#' @inheritParams cov_with_centering
-#' 
-#' @template param-m 
-#' @template param-mpfr
-#' @template param-method_invM
-#' 
-#' @template returns-EstimatedPrecisionMatrix
-#' 
-#' @references
-#' Nestor Parolya & Taras Bodnar (2025).
 # Quantities that do not depend on m, for the Moore-Penrose higher-order
 # shrinkage estimator.
 prepare_MoorePenrose <- function(X, centeredCov, verbose = 0)
@@ -606,6 +554,58 @@ compute_M_MoorePenrose <- function(m, prep, method_invM, verbose,
 }
 
 
+#' Moore-Penrose higher order shrinkage of the precision matrix
+#' 
+#' This function computes an estimator of the precision matrix by using the
+#' polynomial
+#' \deqn{
+#' \mathbf{S}_{n;HOS}^+=\hat{\alpha}_0^+\mathbf{I}_p 
+#' +\sum_{j=1}^m\hat{\alpha}^+_j(\mathbf{S}^+_n)^j,
+#' }
+#' where \eqn{\hat{\boldsymbol{\alpha}}^{+}(m)
+#' = (\hat{\alpha}_0^+,\hat{\alpha}_1^+, \ldots,\hat{\alpha}_m^+)^\top}
+#' given by
+#' \deqn{
+#' \hat{\boldsymbol{\alpha}}^{+}(m)
+#' = \widehat{\mathbf{M}}^+(m)^{-1} \hat{\mathbf{m}}^+(m)
+#' }  with
+#' \deqn{
+#' \hat{\mathbf{m}}^+(m)=
+#'  \begin{pmatrix}
+#' \hat{q}_1\\
+#' \hat{s}_{1,1}\\
+#' \vdots\\
+#' \hat{s}_{m,1}
+#' \end{pmatrix}
+#' \quad \text{and}\quad
+#' \widehat{\mathbf{M}}^+(m)=\begin{pmatrix}
+#' \hat{q}_2 & \hat{s}_{1,2}  & \ldots & \hat{s}_{m,2} \\
+#' \hat{s}_{1,2}& \hat{s}_{2,2}  & \ldots & \hat{s}_{m+1,2} \\
+#' \vdots&\vdots&\ddots&\vdots\\
+#' \hat{s}_{m,2}& \hat{s}_{m+1,2} & \ldots & \hat{s}_{2m,2}
+#' \end{pmatrix},
+#' } where
+#' \eqn{\mathbf{S}^+_n} is the Moore-Penrose inverse of the sample
+#' covariance matrix and \eqn{\mathbf{I}_p} is the identity matrix of
+#' size \eqn{p}.
+#' The details on the computation of the terms \eqn{\hat q_1}, \eqn{\hat q_2}
+#' and \eqn{s_{i,j}} are given in Theorem 2.5 of Bodnar and Parolya (2025). This
+#'  procedure ensures that the loss 
+#'  \eqn{||\widehat{\boldsymbol{\Pi}}_{MPR}\boldsymbol{\Sigma}-\mathbf{I}_p||^2_F}
+#' is asymptotically minimized with probability one.
+#' 
+#' @template param-X
+#' 
+#' @inheritParams cov_with_centering
+#' 
+#' @template param-m 
+#' @template param-mpfr
+#' @template param-method_invM
+#' 
+#' @template returns-EstimatedPrecisionMatrix
+#' 
+#' @references
+#' Nestor Parolya & Taras Bodnar (2025).
 #' Higher-order nonlinear shrinkage estimator of large-dimensional precision
 #' matrix.
 #' Theory of Probability and Mathematical Statistics, 113, 23-38.
