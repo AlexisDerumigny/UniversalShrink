@@ -170,3 +170,26 @@ test_that("ridge and MPR do not optimize t when m = 0", {
 })
 
 
+
+
+test_that("compute_M_inverse(return_path = TRUE) returns the recursion path", {
+  # arbitrary positive moments, size 2 * m
+  all_tr = c(2.1, 5.3, 14.2, 41.9, 130.5, 420.2, 1400.1, 4800.3) / 3
+  m = 3
+  
+  invM_plain = compute_M_inverse(m = m, all_tr0 = 1, all_tr = all_tr,
+                                 mpfr = FALSE)
+  path = compute_M_inverse(m = m, all_tr0 = 1, all_tr = all_tr,
+                           mpfr = FALSE, return_path = TRUE)
+  
+  expect_equal(path$invM, invM_plain)
+  expect_length(path$xi, m)
+  expect_length(path$corr, m)
+  expect_equal(lengths(path$corr), 1:m)
+  
+  # xi_k = |M(k)| / |M(k-1)|
+  all_t = c(1, all_tr)
+  detM = function(k) det(outer(0:k, 0:k, function(i, j) all_t[i + j + 1]))
+  expected_xi = sapply(1:m, function(k) detM(k) / detM(k - 1))
+  expect_equal(path$xi, expected_xi)
+})

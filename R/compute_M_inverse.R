@@ -6,9 +6,16 @@
 #' @param all_tr they should be computed differently for covariance matrix
 #' estimation and for precision matrix estimation.
 #' It is a vector of size at least 2m
+#' @param return_path if `FALSE` (default), only the inverse of M(m) is
+#' returned. If `TRUE`, a list is returned, containing in addition the
+#' intermediate quantities of the recursion, for k = 1, ..., m:
+#' `xi[k]` (the Schur complement xi_k = |M(k)| / |M(k-1)|) and
+#' `corr[[k]]` (the vector M(k-1)^{-1} tilde(m)(k-1), of size k).
+#' These are returned as plain numeric objects, even if `mpfr = TRUE`.
 #' 
 #' @noRd
-compute_M_inverse <- function(m, all_tr0, all_tr, verbose = 0, mpfr, precBits){
+compute_M_inverse <- function(m, all_tr0, all_tr, verbose = 0, mpfr, precBits,
+                              return_path = FALSE){
   
   if (mpfr) {
     all_tr0 = Rmpfr::mpfr(all_tr0, precBits = precBits)
@@ -19,6 +26,9 @@ compute_M_inverse <- function(m, all_tr0, all_tr, verbose = 0, mpfr, precBits){
   } else {
     old_invM = matrix(all_tr0, ncol = 1, nrow = 1)
   }
+  xi_path = rep(NA_real_, m)
+  corr_path = vector("list", m)
+  
   for (m_ in 1:m){
     if (mpfr) {
       invM = methods::new("mpfrMatrix",
@@ -41,6 +51,11 @@ compute_M_inverse <- function(m, all_tr0, all_tr, verbose = 0, mpfr, precBits){
     xi_n_m = all_tr[2 * m_] - m_tilde_t %*% vector_correction_term
     xi_n_m = as.numeric(xi_n_m)
     
+    if (return_path){
+      xi_path[m_] = xi_n_m
+      corr_path[[m_]] = as.numeric(vector_correction_term)
+    }
+    
     corr_term = vector_correction_term %*% t(vector_correction_term) / xi_n_m
     
     invM[1:m_, 1:m_] = old_invM + corr_term
@@ -53,6 +68,10 @@ compute_M_inverse <- function(m, all_tr0, all_tr, verbose = 0, mpfr, precBits){
       cat("m =", m_, "M^{-1} =\n")
       print(invM)
     }
+  }
+  
+  if (return_path){
+    return (list(invM = invM, xi = xi_path, corr = corr_path))
   }
   
   return (invM)

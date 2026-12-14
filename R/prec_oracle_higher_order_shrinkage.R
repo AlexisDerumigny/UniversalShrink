@@ -62,14 +62,30 @@
 #' 
 #' @param Sigma true covariance matrix
 #' 
-#' @param m the order of the shrinkage. It must be an integer, at least 0.
+#' @param m the order of the shrinkage. It must be an integer, at least 0,
+#' or `"auto"` (the default) to select it from the data, jointly with `t` if
+#' it is not provided, see `m_max`, `epsilon` and `criterion` below.
 #' 
+#' @template param-m-selection
 #' @template param-mpfr
 #' 
 #' @inheritParams MPR_higher_order_shrinkage
 #' 
 #' 
 #' @template returns-EstimatedPrecisionMatrix
+#' 
+#' @details
+#' When `m = "auto"`, the selection is based on the oracle loss, which is
+#' computed with the true `Sigma`, for the orders `0, ..., m_max` at once by a
+#' recursion. For the ridge and Moore-Penrose-ridge baseline estimators, 
+#' `m` and `t` are selected jointly on a grid, in the same way as in
+#' [ridge_higher_order_shrinkage()] and [MPR_higher_order_shrinkage()]: the
+#' grid is `t` if it is provided, otherwise `optimizationControls$grid` if
+#' it is provided, and the default grid of the package if not.
+#' The returned object additionally contains the selected `m` and 
+#' a data frame `selection` with the columns `m`, `loss_hat` (the oracle loss,
+#' minimized over the grid if there is one), `rel_gain` (the quantity compared
+#' to `epsilon`) and, for the ridge and Moore-Penrose-ridge estimators, `t_hat`.
 #' 
 #' @examples
 #' 
@@ -84,6 +100,13 @@
 #' 
 #' # Generate example dataset
 #' X <- MASS::mvrnorm(n = n, mu = mu, Sigma=Sigma)
+#' 
+#' # Data-driven choice of the order m, based on the oracle loss
+#' oracle_auto = prec_oracle_higher_order_shrinkage(
+#'     X = X, Sigma = Sigma, nameEstimator = "Moore-Penrose", m = "auto",
+#'     m_max = 3)
+#' oracle_auto$m
+#' oracle_auto$selection
 #' 
 #' for (m in 0:3){
 #'   cat("\nm = ", m, "\n")
@@ -128,9 +151,10 @@
 #' 
 #' @export
 prec_oracle_higher_order_shrinkage <- function(
-    X, m, Sigma, nameEstimator, t = NULL, centeredCov = TRUE,
+    X, m = "auto", Sigma, nameEstimator, t = NULL, centeredCov = TRUE,
     method_invM = "recursive", verbose = 0, optimizationControls = NULL,
-    mpfr = FALSE, precBits = 2^16)
+    mpfr = FALSE, precBits = 2^16,
+    m_max = 5, epsilon = 0.01, criterion = "relative_loss_decrease")
 {
   if (verbose > 0) {
     cat("Starting prec_oracle_higher_order_shrinkage...\n")
@@ -166,6 +190,29 @@ prec_oracle_higher_order_shrinkage <- function(
     ))
   }
   
+  selection = NULL
+  
+  if (identical(m, "auto")) {
+    check_large_m(warn = FALSE, p = p, m = m_max, call = call_)
+    
+    selected = select_m_oracle(
+      X = X, S = S, Sigma = Sigma, nameEstimator = nameEstimator, t = t,
+      centeredCov = centeredCov, n = n, p = p, c_n = c_n,
+      optimizationControls = optimizationControls, m_max = m_max,
+      epsilon = epsilon, criterion = criterion, verbose = verbose,
+      mpfr = mpfr, precBits = precBits, call = call_)
+    
+    m = selected$m
+    selection = selected$selection
+    if (nameEstimator %in% c("ridge", "MPR") && m > 0) {
+      t = selected$t
+    }
+    
+    if (verbose > 0){
+      cat("*  Selected m = ", m, "\n")
+    }
+  }
+  
   if (m == 0) {
     q1_oracle = tr(Sigma) / p
     q2_oracle = tr(Sigma %*% Sigma) / p
@@ -187,7 +234,9 @@ prec_oracle_higher_order_shrinkage <- function(
       alpha = alpha,
       method = "Oracle higher-order shrinkage",
       nameBaselineEstimator = nameEstimator,
-      call = call_
+      call = call_,
+      m = 0L,
+      selection = selection
     ) )
   }
   
@@ -315,11 +364,72 @@ prec_oracle_higher_order_shrinkage <- function(
     method = "Oracle higher-order shrinkage",
     method_invM = method_invM,
     nameBaselineEstimator = nameEstimator,
-    call = call_
+    call = call_,
+    m = m,
+    selection = selection
   )
   
   return (result)
 }
+
+# Selection of m (and of t for the ridge and MPR inverses) for the oracle
+# higher-order shrinkage estimators, based on the oracle estimated loss.
+select_m_oracle <- function(X, S, Sigma, nameEstimator, t, centeredCov, n, p,
+                            c_n, optimizationControls, m_max, epsilon,
+                            criterion, verbose, mpfr, precBits, call)
+{
+  Ip = diag(nrow = p)
+  
+  if (nameEstimator == "Moore-Penrose") {
+    iS_MP = as.matrix(Moore_Penrose(X = X, centeredCov = centeredCov))
+    
+    path = compute_oracle_hos_path(
+      estimator_S = iS_MP, Sigma = Sigma, m_max = m_max, verbose = verbose,
+      mpfr = mpfr, precBits = precBits)
+    m = select_m_from_path(path, criterion = criterion, m_max = m_max,
+                           epsilon = epsilon, call = call)
+    selection = data.frame(
+      m = path$m, loss_hat = path$loss_hat, rel_gain = path$rel_gain)
+    
+    return (list(m = m, t = NULL, selection = selection))
+  }
+  
+  if (!(nameEstimator %in% c("ridge", "MPR"))) {
+    stop(UniversalShrink_error_condition_base(
+      message = paste0(
+        "nameEstimator = '", nameEstimator, "' is not valid.",
+        "It should be one of the following: 'Moore-Penrose', 'ridge', 'MPR'."),
+      subclass = "InvalidArgumentError", call = call) )
+  }
+  
+  if (!is.null(t)){
+    grid = t
+  } else if (!is.null(optimizationControls$grid)){
+    grid = optimizationControls$grid
+  } else {
+    grid = grid_optimization_default(
+      S = S, c_n = c_n, p = p, n = n, centeredCov = centeredCov,
+      max_length = optimizationControls$max_length, verbose = verbose)
+  }
+  
+  path_fun = function(t_){
+    iS_ridge = solve(S + t_ * Ip)
+    estimator_S = if (nameEstimator == "ridge") {
+      iS_ridge
+    } else {
+      iS_ridge - t_ * iS_ridge %*% iS_ridge
+    }
+    
+    compute_oracle_hos_path(
+      estimator_S = estimator_S, Sigma = Sigma, m_max = m_max,
+      verbose = verbose, mpfr = mpfr, precBits = precBits)
+  }
+  
+  return (select_m_and_t(
+    path_fun = path_fun, grid = grid, criterion = criterion, m_max = m_max,
+    epsilon = epsilon, call = call))
+}
+
 
 compute_M_oracle <- function(estimator_S, Sigma, m, Ip, p, method_invM, 
                              verbose, mpfr, precBits) {
@@ -377,9 +487,34 @@ compute_M_oracle <- function(estimator_S, Sigma, m, Ip, p, method_invM,
   
   alpha = invM %*% hm
   
-  result = list(hm = hm, M = M, invM = invM, alpha = alpha)
+  result = list(hm = hm, M = M, invM = invM, alpha = alpha, s2 = s2)
   
   return (result)
+}
+
+# Path of the oracle higher-order shrinkage estimators of orders 0, ..., m_max
+# based on the estimator `estimator_S` (Moore-Penrose, ridge or MPR inverse),
+# see `compute_hos_path()`. The oracle moments are computed with the true Sigma.
+compute_oracle_hos_path <- function(estimator_S, Sigma, m_max, verbose = 0,
+                                    mpfr = FALSE, precBits = 2^16)
+{
+  p = nrow(Sigma)
+  
+  if (m_max == 0){
+    q1 = tr(Sigma) / p
+    q2 = tr(Sigma %*% Sigma) / p
+    return (compute_hos_path(
+      hm = q1, all_tr = numeric(0), M00 = q2, L0 = 1 - q1^2 / q2,
+      loss_direction = "decreasing"))
+  }
+  
+  resultM = compute_M_oracle(
+    estimator_S = estimator_S, Sigma = Sigma, m = m_max, Ip = diag(nrow = p),
+    p = p, method_invM = "recursive", verbose = verbose - 1,
+    mpfr = mpfr, precBits = precBits)
+  
+  return (hos_path_precision_from_M(
+    resultM, verbose = verbose - 1, mpfr = mpfr, precBits = precBits))
 }
 
 

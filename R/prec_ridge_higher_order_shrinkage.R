@@ -75,12 +75,39 @@
 #' 
 #' @inheritParams cov_with_centering
 #' 
-#' @template param-m
+#' @param m the order of the shrinkage. It must be an integer larger or equal
+#' to 0, or `"auto"` to select it from the data, jointly with `t` if it is not
+#' provided, see `m_max`, `epsilon` and `criterion` below. 
+#' @param warn_large_m If `TRUE`, a warning is raised when `m` (or `m_max` if
+#' `m = "auto"`) is too large compared to `p`, as the asymptotic validity of the
+#' estimators requires `p` to be (much) larger than `m`.
+#' 
+#' @template param-m-selection
 #' @template param-mpfr
 #' @template param-optimizationControls
 #' @template param-method_invM
 #' 
 #' @template returns-EstimatedPrecisionMatrix
+#' 
+#' @details
+#' When `m = "auto"`, the estimated loss \eqn{\hat{L}_2(m, t)} is computed
+#' for the orders `0, ..., m_max` at once by a recursion, for each value of `t`
+#' of a grid. If `t` is provided, the grid contains only this value;
+#' otherwise the grid is `optimizationControls$grid` if it is provided, 
+#' and the default grid of the package if not.
+#' For each order `m`, the criterion uses the supremum over the grid of the
+#' decrease of the estimated loss between order `m - 1` and order `m`, divided
+#' by the minimum over the grid of the estimated loss of order `m - 1`.
+#' Once `m` is selected, `t` is the point of the grid minimizing the estimated
+#' loss of order `m`. If the estimated loss of some order is not positive,
+#' then the relative decrease at the next order is negative, and the
+#' criterion stops there.
+#' 
+#' The returned object additionally contains the selected `m` and 
+#' a data frame `selection` with the columns `m`, `loss_hat` (the minimum over
+#' the grid of the estimated loss), `rel_gain` (the quantity compared to
+#' `epsilon`) and `t_hat` (the minimizer of the estimated loss).
+#' The recursion is always computed with `method_invM = "recursive"`.
 #' 
 #' @references
 #' Nestor Parolya & Taras Bodnar (2025).
@@ -114,6 +141,19 @@
 #'   cat("\n")
 #' }
 #' 
+#' # Select the order m and the regularization parameter automatically
+#' 
+#' precision_auto = ridge_higher_order_shrinkage(X, m = "auto", m_max = 3,
+#'                                              warn_large_m = FALSE)
+#' precision_auto$m
+#' precision_auto$selection
+#' 
+#' # Select only the order m, for a fixed regularization parameter
+#' 
+#' precision_auto_t = ridge_higher_order_shrinkage(X, m = "auto", t = 10,
+#'                                                m_max = 3, warn_large_m = FALSE)
+#' precision_auto_t$m
+#' 
 #' # Select the regularization parameter automatically
 #' 
 #' for (m in 0:2){
@@ -134,10 +174,40 @@ ridge_higher_order_shrinkage <- function(
     X, m = 3, centeredCov = TRUE, t = NULL, 
     optimizationControls = NULL, verbose = 0, 
     method_invM = "recursive", mpfr = FALSE, precBits = 2^16,
-    warn_large_m = TRUE)
+    warn_large_m = TRUE,
+    m_max = 5, epsilon = 0.01, criterion = "relative_loss_decrease")
 {
   call_ = match.call()
-  check_large_m(warn = warn_large_m, p = ncol(X), m = m, call = call_)
+  
+  selection = NULL
+  
+  if (identical(m, "auto")){
+    check_large_m(warn = warn_large_m, p = ncol(X), m = m_max, call = call_)
+    check_Rmpfr(mpfr)
+    
+    prep = prepare_ridge_type_selection(
+      X = X, centeredCov = centeredCov, t = t,
+      optimizationControls = optimizationControls, verbose = verbose)
+    
+    selected = select_m_and_t(
+      path_fun = function(t_){
+        compute_ridge_hos_path(X = X, prep = prep, t = t_, m_max = m_max,
+                               centeredCov = centeredCov, verbose = verbose,
+                               mpfr = mpfr, precBits = precBits)
+      },
+      grid = prep$grid, criterion = criterion, m_max = m_max,
+      epsilon = epsilon, call = call_)
+    
+    m = selected$m
+    t = selected$t
+    selection = selected$selection
+    
+    if (verbose > 0){
+      cat("*  Selected m = ", m, "\n")
+    }
+  } else {
+    check_large_m(warn = warn_large_m, p = ncol(X), m = m, call = call_)
+  }
   
   if (m == 0) {
     return (precision_higher_order_m0(
@@ -145,7 +215,8 @@ ridge_higher_order_shrinkage <- function(
       centeredCov = centeredCov,
       method = "Ridge higher-order shrinkage",
       call = call_,
-      verbose = verbose
+      verbose = verbose,
+      selection = selection
     ) )
   }
   
@@ -162,6 +233,33 @@ ridge_higher_order_shrinkage <- function(
       method_invM = method_invM, call_ = call_, mpfr = mpfr, precBits = precBits, 
       warn_large_m = warn_large_m)
   }
+  
+  result$selection = selection
+  
+  return (result)
+}
+
+# Path of the ridge higher-order shrinkage estimators of orders 0, ..., m_max
+# for a given t, see `compute_hos_path()`.
+compute_ridge_hos_path <- function(X, prep, t, m_max, centeredCov, verbose = 0,
+                                   mpfr = FALSE, precBits = 2^16)
+{
+  if (m_max == 0){
+    return (compute_hos_path(
+      hm = prep$q1, all_tr = numeric(0), M00 = prep$q2,
+      L0 = 1 - prep$q1^2 / prep$q2, loss_direction = "decreasing"))
+  }
+  
+  ridge_ = ridge(X = X, centeredCov = centeredCov, t = t,
+                 verbose = verbose - 1, method_inversion = "auto")
+  
+  estimatedM = compute_M_t_ridge(
+    m = m_max, c_n = prep$c_n, q1 = prep$q1, q2 = prep$q2,
+    S_t_inverse = as.matrix(ridge_), t = t, method_invM = "recursive",
+    verbose = verbose - 2, mpfr = mpfr, precBits = precBits)
+  
+  return (hos_path_precision_from_M(
+    estimatedM, verbose = verbose - 2, mpfr = mpfr, precBits = precBits))
 }
 
 
@@ -680,7 +778,7 @@ compute_M_t_ridge <- function(m, c_n, S_t_inverse, q1, q2, t, method_invM,
     print(alpha)
   }
   
-  return(list(M = M, invM = invM, hm = hm, v = v, alpha = alpha))
+  return(list(M = M, invM = invM, hm = hm, v = v, alpha = alpha, s2 = s2))
 }
 
 

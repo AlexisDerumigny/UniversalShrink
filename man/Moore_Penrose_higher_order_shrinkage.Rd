@@ -6,23 +6,24 @@
 \usage{
 Moore_Penrose_higher_order_shrinkage(
   X,
-  m,
+  m = "auto",
   centeredCov = TRUE,
   method_invM = "recursive",
   verbose = 0,
   mpfr = FALSE,
   precBits = 2^16,
-  warn_large_m = TRUE
+  warn_large_m = TRUE,
+  m_max = 5,
+  epsilon = 0.01,
+  criterion = "relative_loss_decrease"
 )
 }
 \arguments{
 \item{X}{data matrix (rows are observations, columns are features).}
 
-\item{m, warn_large_m}{\code{m} is the order of the shrinkage. It must be an
-integer large or equal to 0.
-For the asymptotic validity of the estimators, \code{p} should be (much) larger
-than \code{m}. If \code{warn_large_m = TRUE}, this requirement is checked, and a
-warning is raised when it may not be satisfied.}
+\item{m}{the order of the shrinkage. It must be an integer larger or equal
+to 0, or \code{"auto"} (the default) to select it from the data, see
+\code{m_max}, \code{epsilon} and \code{criterion} below.}
 
 \item{centeredCov}{Boolean variable. If \code{TRUE}, then the sample covariance
 matrix \eqn{\mathbf{S}_n} is computed by using centering, i.e. the mean vector
@@ -56,6 +57,32 @@ It is recommended to use this option for higher dimensions.}
 
 \item{precBits}{number of precBits used for floating point precision
 (only used if \code{mpfr = TRUE}).}
+
+\item{warn_large_m}{If \code{TRUE}, a warning is raised when \code{m} (or \code{m_max} if
+\code{m = "auto"}) is too large compared to \code{p}, as the asymptotic validity of the
+estimators requires \code{p} to be (much) larger than \code{m}.}
+
+\item{m_max, epsilon, criterion}{Parameters used for the data-driven
+selection of the order \code{m}, i.e. only when \code{m = "auto"}.
+The estimated loss of the estimators of orders \verb{0, 1, ..., m_max} is
+computed in one pass by a recursion, and the order is chosen according to
+\code{criterion}.
+
+\code{m_max} is the maximum order considered (default: 5).
+
+The default \code{criterion = "relative_loss_decrease"} selects the order \code{m}
+such that going from \code{m} to \code{m + 1} is the first step for which the
+relative improvement of the estimated loss is smaller than \code{epsilon}
+(default: 0.01).
+Alternatively, \code{criterion} can be a function \verb{function(path, ...)}
+taking the path computed by the package, a list containing in particular
+the vectors \code{m}, \code{loss_hat} and \code{rel_gain}, and returning the selected order
+(or \code{NA} if no order is selected).
+
+If no order meets the criterion, \code{m_max} is used, with a warning
+of class \code{MaxOrderReached_Warning}. If the recursion becomes numerically
+unstable before \code{m_max}, only the orders before the instability are
+considered, with a warning of class \code{NumericalInstability_Warning}.}
 }
 \value{
 The estimated precision matrix, i.e. an estimator of the inverse
@@ -103,6 +130,17 @@ procedure ensures that the loss
 \eqn{||\widehat{\boldsymbol{\Pi}}_{MPR}\boldsymbol{\Sigma}-\mathbf{I}_p||^2_F}
 is asymptotically minimized with probability one.
 }
+\details{
+When \code{m = "auto"}, the estimated loss \eqn{\hat{L}_2(m)} of the
+estimator of order \code{m} is nonincreasing in \code{m} (up to estimation error),
+and satisfies a recursion that allows to compute it for all orders up to
+\code{m_max} at once. The estimator of the selected order is then computed
+as when \code{m} is given.
+The returned object additionally contains the selected \code{m} and
+a data frame \code{selection} with the columns \code{m}, \code{loss_hat} (the estimated
+loss) and \code{rel_gain} (its relative decrease from order \code{m - 1} to \code{m}).
+The recursion is always computed with \code{method_invM = "recursive"}.
+}
 \examples{
 
 n = 10
@@ -122,6 +160,12 @@ prec_MoorePenrose_NoCent = Moore_Penrose_shrinkage(X, centeredCov = FALSE)
 
 print(LossFrobenius2(prec_MoorePenrose_Cent, Sigma))
 print(LossFrobenius2(prec_MoorePenrose_NoCent, Sigma))
+
+# Data-driven choice of the order m
+prec_auto = Moore_Penrose_higher_order_shrinkage(X, m = "auto", m_max = 3,
+                                                 warn_large_m = FALSE)
+prec_auto$m
+prec_auto$selection
 
 for (m in 0:3){
   cat("m = ", m, "\n")
