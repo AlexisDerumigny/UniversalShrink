@@ -128,3 +128,102 @@ prec_invQuad_LW2021 <- function(X, centeredCov = TRUE, optim_control = list(),
 
   return (result)
 }
+
+
+#' Oracle nonlinear shrinkage of the precision matrix for the Inverse
+#' Quadratic loss
+#'
+#' This function computes the (infeasible) oracle version of
+#' [prec_invQuad_LW2021()], in which the estimated population eigenvalues
+#' \eqn{\hat{\tau}} are replaced by the true eigenvalues of \code{Sigma}:
+#' \deqn{\boldsymbol{\Omega}^{or} = \sum_{i=1}^p
+#' \frac{\sum_{j=1}^p \tau_j \, \hat{\theta}(\lambda_i, \tau_j)}
+#' {\sum_{j=1}^p \tau_j^2 \, \hat{\theta}(\lambda_i, \tau_j)}
+#' \mathbf{u}_i \mathbf{u}_i^\top,}
+#' where \eqn{\hat{\theta}} is the estimator of the squared dot product of
+#' sample and population eigenvectors given in [prec_invQuad_LW2021()].
+#'
+#' This oracle is an asymptotic approximation of the finite-sample optimal
+#' estimator \eqn{\sum_{i=1}^p (\mathbf{u}_i^\top \boldsymbol{\Sigma}
+#' \mathbf{u}_i / \mathbf{u}_i^\top \boldsymbol{\Sigma}^2 \mathbf{u}_i)
+#' \mathbf{u}_i \mathbf{u}_i^\top} for the Inverse Quadratic loss.
+#'
+#' @template param-X
+#' @param Sigma true covariance matrix.
+#'
+#' @inheritParams cov_with_centering
+#'
+#' @template returns-EstimatedPrecisionMatrix
+#'
+#' @details
+#' The returned object also contains the components \code{tau} (the
+#' eigenvalues of \code{Sigma}, in increasing order) and \code{d} (the
+#' eigenvalues of the oracle precision matrix, corresponding to the sample
+#' eigenvalues in increasing order).
+#'
+#' @references
+#' Ledoit, O., & Wolf, M. (2021).
+#' Shrinkage estimation of large covariance matrices: Keep it simple,
+#' statistician?
+#' Journal of Multivariate Analysis, 186, 104796.
+#' \doi{10.1016/j.jmva.2021.104796}
+#'
+#' @seealso [prec_invQuad_LW2021()] for the corresponding bona fide
+#' estimator.
+#'
+#' @examples
+#' p = 50
+#' Sigma = diag(seq(1, 10, length.out = p))
+#' X <- MASS::mvrnorm(n = 100, mu = rep(0, p), Sigma = Sigma)
+#' estimatedPrec_oracle = prec_invQuad_oracle_LW2021(X, Sigma = Sigma)
+#' estimatedPrec_invQuad = prec_invQuad_LW2021(X)
+#'
+#' LossInverseFrobenius2(estimatedPrec_oracle, Sigma)
+#' LossInverseFrobenius2(estimatedPrec_invQuad, Sigma)
+#'
+#' @export
+prec_invQuad_oracle_LW2021 <- function(X, Sigma, centeredCov = TRUE,
+                                       verbose = 0)
+{
+  call_ = match.call()
+  n = nrow(X)
+  p = ncol(X)
+  
+  if (!is.matrix(Sigma) || !all(dim(Sigma) == c(p, p))) {
+    stop(UniversalShrink_error_condition_base(
+      message = paste0("`Sigma` must be a matrix of size p * p, where p = ",
+                       p, " is the number of columns of `X`."),
+      subclass = "InvalidArgumentError",
+      argument = "Sigma"))
+  }
+  
+  c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov,
+                       verbose = verbose)
+  n_eff = p / c_n
+  
+  sample_eigen = quest_sample_eigen(X = X, centeredCov = centeredCov,
+                                    n_eff = n_eff)
+  
+  tau = sort(eigen(Sigma, symmetric = TRUE, only.values = TRUE)$values)
+  
+  phi = quest_shrinkage_LW2021(lambda = sample_eigen$lambda, t = tau,
+                               n = n_eff, type = "invQuad")
+  d = 1 / phi
+  
+  U = sample_eigen$vectors
+  estimatedPrecision = U %*% (d * t(U))
+  
+  result = new_estimated_precision_matrix(
+    estimate = estimatedPrecision,
+    n = n,
+    p = p,
+    centeredCov = centeredCov,
+    method = paste0("Oracle nonlinear shrinkage for the Inverse Quadratic ",
+                    "loss (LW 2021)"),
+    call = call_,
+    tau = tau,
+    d = d
+  )
+  
+  return (result)
+}

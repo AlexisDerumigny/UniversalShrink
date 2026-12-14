@@ -70,3 +70,38 @@ test_that("prec_invQuad_LW2021 almost does not shrink when Sigma = identity", {
   estimate = prec_invQuad_LW2021(X)
   expect_equal(estimate$d, rep(1, p), tolerance = 0.1)
 })
+
+
+test_that("prec_invQuad_oracle_LW2021 is close to the finite-sample oracle", {
+  for (config in list(c(p = 100, n = 200), c(p = 100, n = 50))) {
+    ex = make_invQuad_example(p = config[["p"]], n = config[["n"]])
+    
+    oracle = prec_invQuad_oracle_LW2021(ex$X, Sigma = ex$Sigma)
+    
+    expect_s3_class(oracle, "EstimatedPrecisionMatrix")
+    expect_equal(oracle$tau, sort(diag(ex$Sigma)))
+    expect_true(all(oracle$d > 0))
+    
+    loss_oracle = LossInverseFrobenius2(oracle, ex$Sigma)
+    loss_finite = LossInverseFrobenius2(
+      prec_invQuad_finite_sample_oracle(ex$X, ex$Sigma), ex$Sigma)
+    loss_bona_fide = LossInverseFrobenius2(prec_invQuad_LW2021(ex$X),
+                                           ex$Sigma)
+    
+    expect_lt(loss_oracle, 1.05 * loss_finite)
+    expect_lt(loss_oracle, 1.05 * loss_bona_fide)
+  }
+})
+
+
+test_that("prec_invQuad_oracle_LW2021 does not shrink when Sigma = identity", {
+  set.seed(1)
+  p = 50
+  X = matrix(rnorm(100 * p), nrow = 100, ncol = p)
+  
+  oracle = prec_invQuad_oracle_LW2021(X, Sigma = diag(p))
+  expect_equal(oracle$d, rep(1, p))
+  
+  expect_error(prec_invQuad_oracle_LW2021(X, Sigma = diag(p + 1)),
+               class = "InvalidArgumentError")
+})
