@@ -319,3 +319,37 @@ test_that("quest_nonlinear_shrinkage does not shrink when Sigma = identity", {
     }
   }
 })
+
+
+test_that("quest_squared_dot_product agrees with Eqs. (8) and (27) of LW 2021", {
+  t = rep(c(1, 3, 10), times = c(20, 15, 15))
+  
+  for (n in c(100, 30)) {
+    c = 50 / n
+    result = QuEST(t, n = n)
+    lambda = result$q
+    theta = quest_squared_dot_product(lambda, t = t, n = n)
+    
+    expect_equal(dim(theta), c(50, 50))
+    expect_true(all(theta > 0))
+    
+    # Eq. (8), with m_F computed from m_{\underline F} = -1 / u
+    positive = lambda > 0
+    m_lower = - 1 / quest_u_at(lambda[positive], t = t, n = n)
+    m_F = (1 - c) / (c * lambda[positive]) + m_lower / c
+    theta_8 = c * outer(lambda[positive], t) /
+      Mod(outer(1 - c - c * lambda[positive] * m_F, t) - lambda[positive])^2
+    expect_equal(theta[positive, ], theta_8, tolerance = 1e-10)
+    
+    # Inside the support, theta is a density with respect to H: its rows
+    # average to 1. This is also true in the null space, by Eq. (25).
+    expect_equal(rowMeans(theta), rep(1, 50), tolerance = 1e-6)
+    
+    if (n < 50) {
+      # Eq. (27)
+      m0 = 1 / mean(50 / n * t / (1 + t * (- 1 / quest_u0(t, n))))
+      expect_equal(theta[1, ], 1 / ((1 - 1 / c) * (1 + m0 * t)),
+                   tolerance = 1e-10)
+    }
+  }
+})
