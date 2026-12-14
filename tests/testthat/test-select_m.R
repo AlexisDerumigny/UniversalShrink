@@ -50,3 +50,47 @@ test_that("compute_cov_hos_path truncates at the first invalid xi", {
   expect_length(path$alpha, path$m_max_valid + 1)
   expect_true(all(path$xi[-1] > 0))
 })
+
+
+test_that("relative_loss_decrease selects m = k - 1 for the first k below epsilon", {
+  path = make_path_example(m_max = 4)$path
+  # rel_gain is NA, 6.6e-4, 4.0e-4, 3.3e-3, 1.6e-2 for orders 0, ..., 4
+  
+  # Huge epsilon: the gain from order 0 to 1 is already below, so m = 0.
+  expect_equal(select_m_from_path(path, epsilon = 1), 0L)
+  # k = 1 is the first below 1e-3, so m = 0
+  expect_equal(select_m_from_path(path, epsilon = 1e-3), 0L)
+  # k = 1 is above 5e-4, k = 2 is below: m = 1
+  expect_equal(select_m_from_path(path, epsilon = 5e-4 ), 1L)
+  # k = 1, 2 above 3e-4... none below: m_max reached
+  expect_warning(m <- select_m_from_path(path, epsilon = 1e-5),
+                 class = "MaxOrderReached_Warning")
+  expect_equal(m, 4L)
+})
+
+
+test_that("select_m_from_path accepts a custom criterion function", {
+  path = make_path_example(m_max = 4)$path
+  
+  expect_equal(select_m_from_path(path, criterion = function(path) 2L), 2L)
+  expect_warning(
+    m <- select_m_from_path(path, criterion = function(path) NA_integer_),
+    class = "MaxOrderReached_Warning")
+  expect_equal(m, 4L)
+  
+  expect_error(select_m_from_path(path, criterion = 3),
+               class = "InvalidArgumentError")
+  expect_error(select_m_from_path(path, criterion = "nope"))
+  expect_error(select_m_from_path(path, epsilon = -1),
+               class = "InvalidArgumentError")
+})
+
+
+test_that("select_m_from_path warns when the path was truncated", {
+  path = make_path_example(n = 8, p = 4, m_max = 6)$path
+  
+  expect_warning(
+    select_m_from_path(path, criterion = function(path) NA_integer_,
+                       m_max = 6L),
+    class = "NumericalInstability_Warning")
+})

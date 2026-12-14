@@ -101,3 +101,102 @@ compute_cov_hos_path <- function(S, c_n, m_max, verbose = 0,
                loss_hat = loss_hat[keep], rel_gain = rel_gain[keep],
                m_max_valid = as.integer(m_max_valid)))
 }
+
+
+#' Criterion: relative decrease of the estimated loss
+#' 
+#' Returns the first order `m` such that the estimated relative gain of
+#' going from order `m` to order `m + 1` is smaller than `epsilon`, i.e.
+#' `m = k - 1` for the first `k >= 1` with `rel_gain[k] < epsilon`.
+#' 
+#' @returns an integer in `path$m`, or `NA_integer_` if the criterion is not
+#' met by any order of the path.
+#' 
+#' @noRd
+criterion_relative_loss_decrease <- function(path, epsilon)
+{
+  check_epsilon(epsilon)
+  
+  # rel_gain[1] is NA (order 0)
+  idx = which(path$rel_gain < epsilon)
+  if (length(idx) == 0){
+    return (NA_integer_)
+  }
+  
+  # idx is the position of order k = idx - 1 in the path, and we select k - 1.
+  return (as.integer(path$m[min(idx)] - 1L))
+}
+
+
+check_epsilon <- function(epsilon, call = sys.call(-1))
+{
+  if (!is.numeric(epsilon) || length(epsilon) != 1 || !is.finite(epsilon) ||
+      epsilon <= 0){
+    stop(UniversalShrink_error_condition_base(
+      message = paste0("`epsilon` must be a positive number, but we see: ",
+                       "epsilon = ", utils::capture.output(dput(epsilon))),
+      subclass = "InvalidArgumentError",
+      call = call
+    ) )
+  }
+  invisible(NULL)
+}
+
+
+#' Selection of the order m from a path of estimators
+#' 
+#' @param path output of [compute_cov_hos_path()].
+#' @param criterion either the name of a criterion (currently only
+#' `"relative_loss_decrease"`) or a function `function(path, ...)` returning
+#' the selected order (an element of `path$m`), or `NA` when the criterion is
+#' not met by any order of the path.
+#' @param m_max the maximum order that was requested when computing `path`.
+#' @param ... arguments passed to the criterion (e.g. `epsilon`).
+#' 
+#' If the criterion is not met, the largest valid order is selected and a
+#' warning is raised: `MaxOrderReached_Warning` if `m_max` was reached, and
+#' `NumericalInstability_Warning` if the path was truncated because the
+#' recursion became numerically invalid before `m_max`.
+#' 
+#' @returns the selected order `m`, an integer.
+#' 
+#' @noRd
+select_m_from_path <- function(path, criterion = "relative_loss_decrease",
+                               m_max = path$m_max_valid, ..., call = NULL)
+{
+  if (is.character(criterion)){
+    criterion = match.arg(criterion, choices = "relative_loss_decrease")
+    criterion_fun = criterion_relative_loss_decrease
+  } else if (is.function(criterion)){
+    criterion_fun = criterion
+  } else {
+    stop(UniversalShrink_error_condition_base(
+      message = "`criterion` must be a character string or a function.",
+      subclass = "InvalidArgumentError", call = call) )
+  }
+  
+  if (path$m_max_valid < m_max){
+    warning(UniversalShrink_warning_condition_base(
+      message = paste0(
+        "The recursion became numerically unstable at order ",
+        path$m_max_valid + 1, ". Only orders up to ", path$m_max_valid,
+        " are considered for the selection of m."),
+      subclass = "NumericalInstability_Warning", call = call) )
+  }
+  
+  selected = criterion_fun(path, ...)
+  
+  if (is.na(selected)){
+    selected = path$m_max_valid
+    if (path$m_max_valid == m_max){
+      warning(UniversalShrink_warning_condition_base(
+        message = paste0(
+          "The selection criterion was not met for any order up to m_max = ",
+          m_max, ". Consider increasing `m_max`. The order m = ", selected,
+          " is returned."),
+        subclass = "MaxOrderReached_Warning", call = call) )
+    }
+  }
+  
+  return (as.integer(selected))
+}
