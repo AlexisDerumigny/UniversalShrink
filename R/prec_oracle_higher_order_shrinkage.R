@@ -62,14 +62,30 @@
 #' 
 #' @param Sigma true covariance matrix
 #' 
-#' @param m the order of the shrinkage. It must be an integer, at least 0.
+#' @param m the order of the shrinkage. It must be an integer, at least 0,
+#' or `"auto"` (the default) to select it from the data, jointly with `t` if
+#' it is not provided, see `m_max`, `epsilon` and `criterion` below.
 #' 
+#' @template param-m-selection
 #' @template param-mpfr
 #' 
 #' @inheritParams MPR_higher_order_shrinkage
 #' 
 #' 
 #' @template returns-EstimatedPrecisionMatrix
+#' 
+#' @details
+#' When `m = "auto"`, the selection is based on the oracle loss, which is
+#' computed with the true `Sigma`, for the orders `0, ..., m_max` at once by a
+#' recursion. For the ridge and Moore-Penrose-ridge baseline estimators, 
+#' `m` and `t` are selected jointly on a grid, in the same way as in
+#' [ridge_higher_order_shrinkage()] and [MPR_higher_order_shrinkage()]: the
+#' grid is `t` if it is provided, otherwise `optimizationControls$grid` if
+#' it is provided, and the default grid of the package if not.
+#' The returned object additionally contains the selected `m` and 
+#' a data frame `selection` with the columns `m`, `loss_hat` (the oracle loss,
+#' minimized over the grid if there is one), `rel_gain` (the quantity compared
+#' to `epsilon`) and, for the ridge and Moore-Penrose-ridge estimators, `t_hat`.
 #' 
 #' @examples
 #' 
@@ -84,6 +100,13 @@
 #' 
 #' # Generate example dataset
 #' X <- MASS::mvrnorm(n = n, mu = mu, Sigma=Sigma)
+#' 
+#' # Data-driven choice of the order m, based on the oracle loss
+#' oracle_auto = prec_oracle_higher_order_shrinkage(
+#'     X = X, Sigma = Sigma, nameEstimator = "Moore-Penrose", m = "auto",
+#'     m_max = 3)
+#' oracle_auto$m
+#' oracle_auto$selection
 #' 
 #' for (m in 0:3){
 #'   cat("\nm = ", m, "\n")
