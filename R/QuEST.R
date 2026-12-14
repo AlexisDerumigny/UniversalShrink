@@ -1138,3 +1138,42 @@ quest_squared_dot_product <- function(lambda, t, n, grid_factor = 1)
   
   return (theta)
 }
+
+
+#' Nonlinear shrinkage formulas of Ledoit and Wolf (2021)
+#'
+#' Computes the shrunk eigenvalues phi(lambda_i) of the covariance matrix
+#' estimator sum_i phi(lambda_i) u_i u_i' that is asymptotically optimal for a
+#' given loss function, using the estimator of the squared dot product of
+#' sample and population eigenvectors (`quest_squared_dot_product`).
+#'
+#' Currently implemented:
+#' - `type = "invQuad"`: Inverse Quadratic loss ||S^{-1} Sigma - I||_F^2 / p
+#'   (Theorem 6, Eq. (15), and Table 4 for the null space):
+#'   phi(lambda_i) = sum_j t_j^2 theta(lambda_i, t_j) /
+#'                   sum_j t_j theta(lambda_i, t_j).
+#'
+#' @param lambda vector of sample eigenvalues. Exact zeros are treated as
+#' the zero eigenvalues of a singular sample covariance matrix.
+#' @param type name of the loss function.
+#' @inheritParams QuEST
+#'
+#' @return the vector of shrunk eigenvalues (of the covariance matrix), in the
+#' same order as `lambda`.
+#'
+#' @noRd
+quest_shrinkage_LW2021 <- function(lambda, t, n, type = "invQuad",
+                                   grid_factor = 1)
+{
+  type = match.arg(type, choices = c("invQuad"))
+  
+  theta = quest_squared_dot_product(lambda = lambda, t = t, n = n,
+                                    grid_factor = grid_factor)
+  
+  phi = switch(
+    type,
+    "invQuad" = as.vector(theta %*% t^2) / as.vector(theta %*% t)
+  )
+  
+  return (phi)
+}

@@ -353,3 +353,31 @@ test_that("quest_squared_dot_product agrees with Eqs. (8) and (27) of LW 2021", 
     }
   }
 })
+
+
+test_that("quest_shrinkage_LW2021 does not shrink when Sigma = identity", {
+  for (c in c(0.5, 2)) {
+    x = seq((1 - sqrt(c))^2, (1 + sqrt(c))^2, length.out = 30)
+    if (c > 1) { x = c(0, x) }
+    phi = quest_shrinkage_LW2021(x, t = rep(1, 100), n = 100 / c,
+                                 type = "invQuad")
+    expect_equal(phi, rep(1, length(x)))
+  }
+})
+
+
+test_that("quest_shrinkage_LW2021(type = 'invQuad') is between the Frobenius shrinkage and the largest eigenvalue", {
+  # By the Cauchy-Schwarz inequality, u' Sigma^2 u / u' Sigma u >= u' Sigma u
+  # (Proposition 1 of Ledoit and Wolf (2021)), and the same holds for the
+  # estimated versions.
+  t = seq(1, 10, length.out = 60)
+  for (n in c(120, 40)) {
+    lambda = QuEST(t, n = n)$q
+    phi = quest_shrinkage_LW2021(lambda, t = t, n = n, type = "invQuad")
+    d_frobenius = quest_nonlinear_shrinkage(lambda, t = t, n = n)
+    
+    expect_true(all(phi >= d_frobenius * (1 - 1e-6)))
+    expect_true(all(phi <= max(t)))
+    expect_true(all(diff(phi[lambda > 0]) > 0))
+  }
+})
