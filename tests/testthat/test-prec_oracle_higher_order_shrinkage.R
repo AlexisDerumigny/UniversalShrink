@@ -63,3 +63,63 @@ test_that("compute_oracle_hos_path agrees with the fixed-m oracle estimators", {
     }
   }
 })
+
+
+test_that("prec_oracle_higher_order_shrinkage(m = 'auto') selects m for Moore-Penrose", {
+  ex = make_oracle_example()
+  
+  auto = prec_oracle_higher_order_shrinkage(
+    ex$X, Sigma = ex$Sigma, nameEstimator = "Moore-Penrose",
+    m = "auto", m_max = 3, epsilon = 0.05)
+  
+  expect_equal(auto$selection$m, 0:3)
+  first_below = which(auto$selection$rel_gain < 0.05)[1]
+  expect_equal(auto$m, first_below - 2L)
+  
+  fixed = prec_oracle_higher_order_shrinkage(
+    ex$X, m = auto$m, Sigma = ex$Sigma, nameEstimator = "Moore-Penrose")
+  expect_equal(as.matrix(auto), as.matrix(fixed))
+})
+
+
+test_that("prec_oracle_higher_order_shrinkage(m = 'auto') selects (m, t) for ridge and MPR", {
+  ex = make_oracle_example()
+  grid = c(0.1, 0.5, 1, 2, 5)
+  
+  for (name in c("ridge", "MPR")){
+    auto = prec_oracle_higher_order_shrinkage(
+      ex$X, Sigma = ex$Sigma, nameEstimator = name, m = "auto", m_max = 3,
+      epsilon = 0.05, optimizationControls = list(grid = grid))
+    
+    expect_equal(names(auto$selection), c("m", "loss_hat", "rel_gain", "t_hat"),
+                 info = name)
+    first_below = which(auto$selection$rel_gain < 0.05)[1]
+    expect_equal(auto$m, first_below - 2L, info = name)
+    
+    if (auto$m > 0){
+      t_hat = auto$selection$t_hat[auto$m + 1]
+      expect_true(t_hat %in% grid, info = name)
+      expect_equal(get_t(auto), t_hat, info = name)
+      
+      fixed = prec_oracle_higher_order_shrinkage(
+        ex$X, m = auto$m, Sigma = ex$Sigma, nameEstimator = name, t = t_hat)
+      expect_equal(as.matrix(auto), as.matrix(fixed), info = name)
+    }
+  }
+})
+
+
+test_that("prec_oracle_higher_order_shrinkage(m = 'auto') can select m = 0 and rejects bad names", {
+  ex = make_oracle_example()
+  
+  res = prec_oracle_higher_order_shrinkage(
+    ex$X, Sigma = ex$Sigma, nameEstimator = "ridge", m = "auto",
+    epsilon = 100, optimizationControls = list(grid = c(1, 2)))
+  expect_equal(res$m, 0L)
+  expect_s3_class(res$selection, "data.frame")
+  
+  expect_error(
+    prec_oracle_higher_order_shrinkage(
+      ex$X, Sigma = ex$Sigma, nameEstimator = "nope", m = "auto"),
+    class = "InvalidArgumentError")
+})
