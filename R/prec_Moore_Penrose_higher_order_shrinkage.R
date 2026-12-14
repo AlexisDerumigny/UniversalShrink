@@ -598,11 +598,29 @@ compute_M_MoorePenrose <- function(m, prep, method_invM, verbose,
 #' 
 #' @inheritParams cov_with_centering
 #' 
-#' @template param-m 
+#' @param m the order of the shrinkage. It must be an integer larger or equal
+#' to 0, or `"auto"` (the default) to select it from the data, see 
+#' `m_max`, `epsilon` and `criterion` below. 
+#' @param warn_large_m If `TRUE`, a warning is raised when `m` (or `m_max` if
+#' `m = "auto"`) is too large compared to `p`, as the asymptotic validity of the
+#' estimators requires `p` to be (much) larger than `m`.
+#' 
+#' @template param-m-selection
 #' @template param-mpfr
 #' @template param-method_invM
 #' 
 #' @template returns-EstimatedPrecisionMatrix
+#' 
+#' @details
+#' When `m = "auto"`, the estimated loss \eqn{\hat{L}_2(m)} of the
+#' estimator of order `m` is nonincreasing in `m` (up to estimation error),
+#' and satisfies a recursion that allows to compute it for all orders up to
+#' `m_max` at once. The estimator of the selected order is then computed
+#' as when `m` is given.
+#' The returned object additionally contains the selected `m` and 
+#' a data frame `selection` with the columns `m`, `loss_hat` (the estimated
+#' loss) and `rel_gain` (its relative decrease from order `m - 1` to `m`).
+#' The recursion is always computed with `method_invM = "recursive"`.
 #' 
 #' @references
 #' Nestor Parolya & Taras Bodnar (2025).
@@ -630,6 +648,12 @@ compute_M_MoorePenrose <- function(m, prep, method_invM, verbose,
 #'
 #' print(LossFrobenius2(prec_MoorePenrose_Cent, Sigma))
 #' print(LossFrobenius2(prec_MoorePenrose_NoCent, Sigma))
+#' 
+#' # Data-driven choice of the order m
+#' prec_auto = Moore_Penrose_higher_order_shrinkage(X, m = "auto", m_max = 3,
+#'                                                  warn_large_m = FALSE)
+#' prec_auto$m
+#' prec_auto$selection
 #' 
 #' for (m in 0:3){
 #'   cat("m = ", m, "\n")
