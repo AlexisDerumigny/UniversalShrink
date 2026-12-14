@@ -205,10 +205,11 @@ check_epsilon <- function(epsilon, call = sys.call(-1))
 #' @param m_max the maximum order that was requested when computing `path`.
 #' @param ... arguments passed to the criterion (e.g. `epsilon`).
 #' 
-#' If the criterion is not met, the largest valid order is selected and a
-#' warning is raised: `MaxOrderReached_Warning` if `m_max` was reached, and
-#' `NumericalInstability_Warning` if the path was truncated because the
-#' recursion became numerically invalid before `m_max`.
+#' If the criterion is not met by any valid order, the largest valid order is
+#' selected and a warning is raised: `MaxOrderReached_Warning` if `m_max` was
+#' reached, and `NumericalInstability_Warning` if the path was truncated because
+#' the recursion became numerically invalid before `m_max`. No warning is
+#' raised if the criterion is met before any numerical problem.
 #' 
 #' @returns the selected order `m`, an integer.
 #' 
@@ -227,20 +228,20 @@ select_m_from_path <- function(path, criterion = "relative_loss_decrease",
       subclass = "InvalidArgumentError", call = call) )
   }
   
-  if (path$m_max_valid < m_max){
-    warning(UniversalShrink_warning_condition_base(
-      message = paste0(
-        "The recursion became numerically unstable at order ",
-        path$m_max_valid + 1, ". Only orders up to ", path$m_max_valid,
-        " are considered for the selection of m."),
-      subclass = "NumericalInstability_Warning", call = call) )
-  }
-  
   selected = criterion_fun(path, ...)
   
   if (is.na(selected)){
     selected = path$m_max_valid
-    if (path$m_max_valid == m_max){
+    
+    if (path$m_max_valid < m_max){
+      warning(UniversalShrink_warning_condition_base(
+        message = paste0(
+          "The selection criterion was not met for any order up to ",
+          path$m_max_valid, ", and the recursion became numerically unstable ",
+          "at order ", path$m_max_valid + 1, ". The order m = ", selected,
+          " is returned."),
+        subclass = "NumericalInstability_Warning", call = call) )
+    } else {
       warning(UniversalShrink_warning_condition_base(
         message = paste0(
           "The selection criterion was not met for any order up to m_max = ",

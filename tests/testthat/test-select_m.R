@@ -143,3 +143,13 @@ test_that("hm and M of the precision estimators are nested in m", {
     expect_equal(small$M, large$M[1:3, 1:3], info = name)
   }
 })
+
+
+test_that("select_m_from_path does not warn if the criterion is met before the instability", {
+  path = make_path_example(n = 8, p = 4, m_max = 6)$path
+  stopifnot(path$m_max_valid < 6L)
+  
+  expect_no_warning(
+    m <- select_m_from_path(path, criterion = function(path) 0L, m_max = 6L))
+  expect_equal(m, 0L)
+})
