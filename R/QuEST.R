@@ -44,7 +44,9 @@ quest_group_eigenvalues <- function(t)
   p = length(t)
   nonzero = t[t > 0]
   s = sort(unique(nonzero))
-  w = as.numeric(table(factor(nonzero, levels = s))) / p
+  # (`match` is used instead of `factor`, since distinct values may have the
+  # same character representation)
+  w = tabulate(match(nonzero, s), nbins = length(s)) / p
 
   return (list(s = s, w = w, p0 = p - length(nonzero), p = p))
 }

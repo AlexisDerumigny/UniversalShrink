@@ -6,6 +6,10 @@ test_that("quest_group_eigenvalues groups the distinct non-zero values", {
   expect_equal(g$w, c(1, 1, 2) / 6)
   expect_equal(g$p0, 2)
   expect_equal(g$p, 6)
+
+  # Distinct values that have the same character representation
+  g = quest_group_eigenvalues(c(1, 1 + 1e-16 * 4, 2))
+  expect_equal(g$w, c(1, 1, 1) / 3)
 })
 
 
