@@ -897,3 +897,182 @@ estimate_eigenvalues_QuEST <- function(lambda, n, optim_control = list(),
                message = optimum$message,
                counts = optimum$counts))
 }
+
+
+# Stieltjes transform at given points ---------------------------------------------
+
+#' The function Delta on the real line
+#'
+#' Delta(u) = u - c * u * sum_k w_k s_k / (s_k - u), for real u.
+#'
+#' @noRd
+quest_Delta_real <- function(u, s, w, c)
+{
+  m_LH = as.vector((1 / outer(u, s, FUN = function(u, s) s - u)) %*% (w * s))
+  return (u - c * u * m_LH)
+}
+
+
+#' Change of variable u = -1 / m_{\underline F}(x) at given points
+#'
+#' For each x > 0, computes u(x) = -1 / m_{\underline F}(x), where
+#' m_{\underline F}(x) is the limit of the Stieltjes transform of the limiting
+#' distribution of the eigenvalues of (1/n) Y Y' when z in C+ goes to x.
+#'
+#' - If x is in the support of F, u = xi + i y is the unique point with y > 0
+#'   such that Delta(u) = x. Since Delta(xi + i y(xi)) is increasing in xi on
+#'   each interval of the support in u-space, xi is found by bisection on the
+#'   grid cell that contains x (all points are solved simultaneously).
+#' - Otherwise, u is the unique real number outside the support in u-space,
+#'   on the branch where Delta is increasing, such that Delta(u) = x.
+#'
+#' @param x vector of positive real numbers.
+#' @inheritParams QuEST
+#'
+#' @return a complex vector of the same length as `x`.
+#'
+#' @noRd
+quest_u_at <- function(x, t, n, grid_factor = 1, n_bisection = 50)
+{
+  steps = quest_density_on_grid(t = t, n = n, grid_factor = grid_factor)
+  s = steps$groups$s
+  w = steps$groups$w
+  c = steps$c
+  support = steps$support
+  grid = steps$grid
+  x_grid = steps$density$x
+  n_intervals = length(support$u_lower)
+  tol = 1e-14 * max(s)
+  
+  last_of_interval = cumsum(table(grid$interval))
+  x_lower = x_grid[grid$weight == 0]
+  x_upper = x_grid[grid$weight == 1]
+  
+  interval_of_x = findInterval(x, x_lower)
+  inside = interval_of_x >= 1 & x <= x_upper[pmax(interval_of_x, 1)]
+  
+  result = complex(length(x))
+  
+  # Inside the support: bisection on the grid cell containing x
+  if (any(inside)) {
+    x_in = x[inside]
+    j = findInterval(x_in, x_grid)
+    j = pmin(j, last_of_interval[interval_of_x[inside]] - 1)
+    lower = grid$xi[j]
+    upper = grid$xi[j + 1]
+    
+    for (iter in seq_len(n_bisection)) {
+      middle = (lower + upper) / 2
+      y_middle = quest_solve_y(xi = middle, s = s, w = w, c = c)
+      x_middle = quest_density(xi = middle, y = y_middle, s = s, w = w, c = c)$x
+      below = x_middle < x_in
+      lower[below] = middle[below]
+      upper[!below] = middle[!below]
+    }
+    
+    u_in = (lower + upper) / 2
+    y_in = quest_solve_y(xi = u_in, s = s, w = w, c = c)
+    result[inside] = complex(real = u_in, imaginary = y_in)
+  }
+  
+  # Outside the support: real solution of Delta(u) = x
+  for (index in which(!inside)) {
+    x0 = x[index]
+    i = interval_of_x[index]
+    f = function(u) { quest_Delta_real(u, s = s, w = w, c = c) - x0 }
+    
+    if (i == 0) {
+      # Below the support: u in (-Inf, u_lower[1])
+      upper = support$u_lower[1]
+      width = 1 + abs(upper)
+      while (f(upper - width) > 0) { width = 2 * width }
+      lower = upper - width
+    } else if (i < n_intervals) {
+      # In a gap of the support
+      lower = support$u_upper[i]
+      upper = support$u_lower[i + 1]
+    } else {
+      # Above the support: u in (u_upper[nu], Inf)
+      lower = support$u_upper[n_intervals]
+      width = 1 + abs(lower)
+      while (f(lower + width) < 0) { width = 2 * width }
+      upper = lower + width
+    }
+    
+    result[index] = quest_uniroot(f, lower = lower, upper = upper, tol = tol)
+  }
+  
+  return (result)
+}
+
+
+#' Change of variable u = -1 / m_{\underline F}(0) at zero
+#'
+#' When p > n, m_{\underline F}(0) is the unique positive solution of
+#' Eq. (3.10) of Ledoit and Wolf (2015). Equivalently, u_0 is the unique
+#' negative solution of c * (1/p) * sum_i t_i / (t_i - u) = 1.
+#'
+#' @inheritParams QuEST
+#'
+#' @noRd
+quest_u0 <- function(t, n)
+{
+  quest_check_arguments(t = t, n = n)
+  
+  p = length(t)
+  c = p / n
+  groups = quest_group_eigenvalues(t)
+  s = groups$s
+  w = groups$w
+  
+  if (c * sum(w) <= 1) {
+    stop(UniversalShrink_error_condition_base(
+      message = paste0("The limiting distribution of the sample eigenvalues ",
+                       "has no mass at zero coming from p > n: the number of ",
+                       "non-zero population eigenvalues must be larger ",
+                       "than n."),
+      subclass = "InvalidArgumentError",
+      argument = "t"))
+  }
+  
+  f = function(u) { c * sum(w * s / (s - u)) - 1 }
+  
+  return (quest_uniroot(f, lower = - 2 * c * sum(w * s), upper = 0,
+                        tol = 1e-14 * max(s)))
+}
+
+
+#' Nonlinear shrinkage of the sample eigenvalues based on the QuEST function
+#'
+#' Computes the nonlinear shrinkage formula of Ledoit and Wolf (2015),
+#' Eqs. (3.6), (3.8) and (3.11), for the population eigenvalues `t`.
+#' Using the change of variable u = -1 / m_{\underline F}, it can be
+#' rewritten as
+#' - d_i = |u(lambda_i)|^2 / lambda_i if lambda_i > 0,
+#' - d_i = -u_0 / (c - 1) if lambda_i = 0 (in the case p > n).
+#'
+#' @param lambda vector of sample eigenvalues. Exact zeros are treated as
+#' the zero eigenvalues of a singular sample covariance matrix.
+#' @inheritParams QuEST
+#'
+#' @return the vector of shrunk eigenvalues, in the same order as `lambda`.
+#'
+#' @noRd
+quest_nonlinear_shrinkage <- function(lambda, t, n, grid_factor = 1)
+{
+  c = length(t) / n
+  d = numeric(length(lambda))
+  positive = lambda > 0
+  
+  if (any(positive)) {
+    u = quest_u_at(x = lambda[positive], t = t, n = n,
+                   grid_factor = grid_factor)
+    d[positive] = Mod(u)^2 / lambda[positive]
+  }
+  if (any(!positive)) {
+    u0 = quest_u0(t = t, n = n)
+    d[!positive] = - u0 / (c - 1)
+  }
+  
+  return (d)
+}

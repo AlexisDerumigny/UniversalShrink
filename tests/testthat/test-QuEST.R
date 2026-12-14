@@ -261,3 +261,57 @@ test_that("estimate_eigenvalues_QuEST improves over the sample eigenvalues", {
     expect_lt(mean((estimate$tau - tau)^2), mean((lambda - tau)^2) / 2)
   }
 })
+
+
+test_that("quest_u_at solves the Marchenko-Pastur equation", {
+  t = rep(c(1, 3, 10), times = c(40, 30, 30))
+  n = 1000
+  c = 100 / n
+  result = QuEST(t, n = n)
+  
+  # Points below, inside, in the gaps and above the support
+  x = c(0.1, result$support$x_lower[1] + 0.01, 1.7, 5, 6, 20, 1, 3.5, 10)
+  u = quest_u_at(x, t = t, n = n)
+  m = - 1 / u
+  
+  # Eq. (2.10) of Ledoit and Wolf (2015) at the limit z -> x
+  residual = m + 1 / (x - c * sapply(m, function(m) mean(t / (1 + t * m))))
+  expect_equal(Mod(residual), rep(0, length(x)), tolerance = 1e-10)
+  
+  # Inside the support, the imaginary part gives the density
+  inside = c(FALSE, TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, TRUE)
+  expect_true(all(Im(u[inside]) > 0))
+  expect_true(all(Im(u[!inside]) == 0))
+  
+  # On the grid, the solution of Step 3 is recovered
+  u_grid = quest_u_at(result$grid$x[c(3, 50, 80)], t = t, n = n)
+  expect_equal(Re(u_grid), result$grid$u[c(3, 50, 80)], tolerance = 1e-10)
+  expect_equal(Im(u_grid), result$grid$y[c(3, 50, 80)], tolerance = 1e-8)
+})
+
+
+test_that("quest_u0 solves Eq. (3.10) of Ledoit and Wolf (2015)", {
+  t = seq(1, 10, length.out = 100)
+  n = 40
+  u0 = quest_u0(t, n = n)
+  m0 = - 1 / u0
+  
+  expect_gt(m0, 0)
+  expect_equal(m0, 1 / mean(100 / n * t / (1 + t * m0)), tolerance = 1e-12)
+  
+  expect_error(quest_u0(t, n = 200), class = "InvalidArgumentError")
+})
+
+
+test_that("quest_nonlinear_shrinkage does not shrink when Sigma = identity", {
+  # In the Marchenko-Pastur case, the oracle shrinkage is 1 on the support
+  for (c in c(0.5, 2)) {
+    x = seq((1 - sqrt(c))^2, (1 + sqrt(c))^2, length.out = 30)
+    d = quest_nonlinear_shrinkage(x, t = rep(1, 100), n = 100 / c)
+    expect_equal(d, rep(1, 30), tolerance = 1e-6)
+    if (c > 1) {
+      d0 = quest_nonlinear_shrinkage(0, t = rep(1, 100), n = 100 / c)
+      expect_equal(d0, 1, tolerance = 1e-10)
+    }
+  }
+})
