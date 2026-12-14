@@ -170,7 +170,7 @@ compute_cov_hos_path <- function(S, c_n, m_max, verbose = 0,
 #'   criterion of the paper, with the minimum over `t` of the loss of order
 #'   `k - 1` as normalization.
 #' }
-#' The result has the same structure as the output of [compute_hos_path()]
+#' The result has the same structure as the output of `compute_hos_path()`
 #' (with `loss_hat`, `rel_gain`, `m_max_valid`), so that the same selection
 #' criteria can be used.
 #' 

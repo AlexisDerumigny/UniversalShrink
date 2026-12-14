@@ -75,12 +75,39 @@
 #' 
 #' @inheritParams cov_with_centering
 #' 
-#' @template param-m
+#' @param m the order of the shrinkage. It must be an integer larger or equal
+#' to 0, or `"auto"` to select it from the data, jointly with `t` if it is not
+#' provided, see `m_max`, `epsilon` and `criterion` below. 
+#' @param warn_large_m If `TRUE`, a warning is raised when `m` (or `m_max` if
+#' `m = "auto"`) is too large compared to `p`, as the asymptotic validity of the
+#' estimators requires `p` to be (much) larger than `m`.
+#' 
+#' @template param-m-selection
 #' @template param-mpfr
 #' @template param-optimizationControls
 #' @template param-method_invM
 #' 
 #' @template returns-EstimatedPrecisionMatrix
+#' 
+#' @details
+#' When `m = "auto"`, the estimated loss \eqn{\hat{L}_2(m, t)} is computed
+#' for the orders `0, ..., m_max` at once by a recursion, for each value of `t`
+#' of a grid. If `t` is provided, the grid contains only this value;
+#' otherwise the grid is `optimizationControls$grid` if it is provided, 
+#' and the default grid of the package if not.
+#' For each order `m`, the criterion uses the supremum over the grid of the
+#' decrease of the estimated loss between order `m - 1` and order `m`, divided
+#' by the minimum over the grid of the estimated loss of order `m - 1`.
+#' Once `m` is selected, `t` is the point of the grid minimizing the estimated
+#' loss of order `m`. If the estimated loss of some order is not positive,
+#' then the relative decrease at the next order is negative, and the
+#' criterion stops there.
+#' 
+#' The returned object additionally contains the selected `m` and 
+#' a data frame `selection` with the columns `m`, `loss_hat` (the minimum over
+#' the grid of the estimated loss), `rel_gain` (the quantity compared to
+#' `epsilon`) and `t_hat` (the minimizer of the estimated loss).
+#' The recursion is always computed with `method_invM = "recursive"`.
 #' 
 #' @references
 #' Nestor Parolya & Taras Bodnar (2025).
@@ -113,6 +140,19 @@
 #'   print(coef(precision_fixed_t))
 #'   cat("\n")
 #' }
+#' 
+#' # Select the order m and the regularization parameter automatically
+#' 
+#' precision_auto = ridge_higher_order_shrinkage(X, m = "auto", m_max = 3,
+#'                                              warn_large_m = FALSE)
+#' precision_auto$m
+#' precision_auto$selection
+#' 
+#' # Select only the order m, for a fixed regularization parameter
+#' 
+#' precision_auto_t = ridge_higher_order_shrinkage(X, m = "auto", t = 10,
+#'                                                m_max = 3, warn_large_m = FALSE)
+#' precision_auto_t$m
 #' 
 #' # Select the regularization parameter automatically
 #' 

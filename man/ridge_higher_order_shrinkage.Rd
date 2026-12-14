@@ -14,17 +14,18 @@ ridge_higher_order_shrinkage(
   method_invM = "recursive",
   mpfr = FALSE,
   precBits = 2^16,
-  warn_large_m = TRUE
+  warn_large_m = TRUE,
+  m_max = 5,
+  epsilon = 0.01,
+  criterion = "relative_loss_decrease"
 )
 }
 \arguments{
 \item{X}{data matrix (rows are observations, columns are features).}
 
-\item{m, warn_large_m}{\code{m} is the order of the shrinkage. It must be an
-integer large or equal to 0.
-For the asymptotic validity of the estimators, \code{p} should be (much) larger
-than \code{m}. If \code{warn_large_m = TRUE}, this requirement is checked, and a
-warning is raised when it may not be satisfied.}
+\item{m}{the order of the shrinkage. It must be an integer larger or equal
+to 0, or \code{"auto"} to select it from the data, jointly with \code{t} if it is not
+provided, see \code{m_max}, \code{epsilon} and \code{criterion} below.}
 
 \item{centeredCov}{Boolean variable. If \code{TRUE}, then the sample covariance
 matrix \eqn{\mathbf{S}_n} is computed by using centering, i.e. the mean vector
@@ -94,6 +95,32 @@ It is recommended to use this option for higher dimensions.}
 
 \item{precBits}{number of precBits used for floating point precision
 (only used if \code{mpfr = TRUE}).}
+
+\item{warn_large_m}{If \code{TRUE}, a warning is raised when \code{m} (or \code{m_max} if
+\code{m = "auto"}) is too large compared to \code{p}, as the asymptotic validity of the
+estimators requires \code{p} to be (much) larger than \code{m}.}
+
+\item{m_max, epsilon, criterion}{Parameters used for the data-driven
+selection of the order \code{m}, i.e. only when \code{m = "auto"}.
+The estimated loss of the estimators of orders \verb{0, 1, ..., m_max} is
+computed in one pass by a recursion, and the order is chosen according to
+\code{criterion}.
+
+\code{m_max} is the maximum order considered (default: 5).
+
+The default \code{criterion = "relative_loss_decrease"} selects the order \code{m}
+such that going from \code{m} to \code{m + 1} is the first step for which the
+relative improvement of the estimated loss is smaller than \code{epsilon}
+(default: 0.01).
+Alternatively, \code{criterion} can be a function \verb{function(path, ...)}
+taking the path computed by the package, a list containing in particular
+the vectors \code{m}, \code{loss_hat} and \code{rel_gain}, and returning the selected order
+(or \code{NA} if no order is selected).
+
+If no order meets the criterion, \code{m_max} is used, with a warning
+of class \code{MaxOrderReached_Warning}. If the recursion becomes numerically
+unstable before \code{m_max}, only the orders before the instability are
+considered, with a warning of class \code{NumericalInstability_Warning}.}
 }
 \value{
 The estimated precision matrix, i.e. an estimator of the inverse
@@ -169,6 +196,26 @@ Bodnar and Parolya (2025). This procedure ensures that the loss
 \eqn{||\mathbf{S}_{HOS}^-(t^*)\boldsymbol{\Sigma}-\mathbf{I}_p||^2_F}
 is asymptotically minimized with probability one.
 }
+\details{
+When \code{m = "auto"}, the estimated loss \eqn{\hat{L}_2(m, t)} is computed
+for the orders \verb{0, ..., m_max} at once by a recursion, for each value of \code{t}
+of a grid. If \code{t} is provided, the grid contains only this value;
+otherwise the grid is \code{optimizationControls$grid} if it is provided,
+and the default grid of the package if not.
+For each order \code{m}, the criterion uses the supremum over the grid of the
+decrease of the estimated loss between order \code{m - 1} and order \code{m}, divided
+by the minimum over the grid of the estimated loss of order \code{m - 1}.
+Once \code{m} is selected, \code{t} is the point of the grid minimizing the estimated
+loss of order \code{m}. If the estimated loss of some order is not positive,
+then the relative decrease at the next order is negative, and the
+criterion stops there.
+
+The returned object additionally contains the selected \code{m} and
+a data frame \code{selection} with the columns \code{m}, \code{loss_hat} (the minimum over
+the grid of the estimated loss), \code{rel_gain} (the quantity compared to
+\code{epsilon}) and \code{t_hat} (the minimizer of the estimated loss).
+The recursion is always computed with \code{method_invM = "recursive"}.
+}
 \examples{
 
 n = 10
@@ -193,6 +240,19 @@ for (m in 0:2){
   print(coef(precision_fixed_t))
   cat("\n")
 }
+
+# Select the order m and the regularization parameter automatically
+
+precision_auto = ridge_higher_order_shrinkage(X, m = "auto", m_max = 3,
+                                             warn_large_m = FALSE)
+precision_auto$m
+precision_auto$selection
+
+# Select only the order m, for a fixed regularization parameter
+
+precision_auto_t = ridge_higher_order_shrinkage(X, m = "auto", t = 10,
+                                               m_max = 3, warn_large_m = FALSE)
+precision_auto_t$m
 
 # Select the regularization parameter automatically
 
