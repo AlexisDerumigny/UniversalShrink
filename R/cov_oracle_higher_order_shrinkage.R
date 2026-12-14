@@ -47,10 +47,24 @@
 #' @inheritParams cov_with_centering
 #' @param Sigma true covariance matrix
 #' 
-#' @template param-m
+#' @param m the order of the shrinkage. It must be an integer larger or equal
+#' to 0, or `"auto"` (the default) to select it from the data, see 
+#' `m_max`, `epsilon` and `criterion` below. 
+#' @param warn_large_m If `TRUE`, a warning is raised when `m` (or `m_max` if
+#' `m = "auto"`) is too large compared to `p`, as the asymptotic validity of the
+#' estimators requires `p` to be (much) larger than `m`.
+#' 
+#' @template param-m-selection
 #' @template param-mpfr
 #' 
 #' @template returns-EstimatedCovarianceMatrix
+#' 
+#' @details
+#' When `m = "auto"`, the selection is based on the oracle loss, which is
+#' computed with the true `Sigma`, for the orders `0, ..., m_max` at once by a
+#' recursion. The returned object additionally contains the selected `m` and 
+#' a data frame `selection` with the columns `m`, `loss_hat` (the oracle loss)
+#' and `rel_gain` (its relative increase from order `m - 1` to `m`).
 #' 
 #' @examples
 #' p = 300
@@ -67,6 +81,12 @@
 #' Losses(estimatedCov_sample, Sigma, type = "covariance")
 #' Losses(estimatedCov_analytical, Sigma)
 #' Losses(estimatedCov_QIS, Sigma)
+#' 
+#' # Data-driven choice of the order m, based on the oracle loss
+#' oracle_auto = cov_oracle_higher_order_shrinkage(X, Sigma = Sigma, m = "auto",
+#'                                                 m_max = 3)
+#' oracle_auto$m
+#' oracle_auto$selection
 #' 
 #' for (m in 0:5){
 #'   estimatedCov_shrink_higher = cov_higher_order_shrinkage(X, m = m)
