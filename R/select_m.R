@@ -145,7 +145,7 @@ check_epsilon <- function(epsilon, call = sys.call(-1))
 
 #' Selection of the order m from a path of estimators
 #' 
-#' @param path output of [compute_cov_hos_path()].
+#' @param path output of `compute_cov_hos_path()`.
 #' @param criterion either the name of a criterion (currently only
 #' `"relative_loss_decrease"`) or a function `function(path, ...)` returning
 #' the selected order (an element of `path$m`), or `NA` when the criterion is
