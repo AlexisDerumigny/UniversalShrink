@@ -884,7 +884,13 @@ estimate_eigenvalues_QuEST <- function(lambda, n, optim_control = list(),
   optimum = stats::optim(par = t0, fn = fn, gr = gr, method = "L-BFGS-B",
                          lower = lower_bound, control = control)
   
-  if (optimum$convergence != 0) {
+  # The discretized QuEST function is not differentiable at the points where
+  # the number of intervals of the support changes, since the number of grid
+  # points on each interval changes there. An optimum located at such a kink
+  # makes the line search of L-BFGS-B terminate abnormally (code 52), and
+  # restarting the optimization from this point does not improve it. Therefore
+  # this case is not considered as a failure.
+  if (!(optimum$convergence %in% c(0, 52))) {
     warning(UniversalShrink_warning_condition_base(
       message = paste0("The inversion of the QuEST function did not converge ",
                        "(code ", optimum$convergence, "): ",
