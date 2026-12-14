@@ -21,3 +21,45 @@ test_that("m = 0 oracle uses the true covariance moments", {
   }
 })
 
+
+
+make_oracle_example <- function()
+{
+  set.seed(1)
+  p = 60
+  n = 20
+  Sigma = diag(seq(1, 0.02, length.out = p))
+  X = matrix(rnorm(n * p), nrow = n, ncol = p) %*% sqrt(Sigma)
+  list(X = X, Sigma = Sigma, S = cov(X))
+}
+
+
+test_that("compute_oracle_hos_path agrees with the fixed-m oracle estimators", {
+  ex = make_oracle_example()
+  p = ncol(ex$X)
+  Ip = diag(nrow = p)
+  t = 1
+  iS_ridge = solve(ex$S + t * Ip)
+  
+  estimators = list(
+    "Moore-Penrose" = as.matrix(Moore_Penrose(ex$X)),
+    "ridge" = iS_ridge,
+    "MPR" = iS_ridge - t * iS_ridge %*% iS_ridge
+  )
+  
+  for (name in names(estimators)){
+    path = compute_oracle_hos_path(estimators[[name]], ex$Sigma, m_max = 3)
+    expect_equal(path$m_max_valid, 3L, info = name)
+    
+    for (m in 0:3){
+      fixed = prec_oracle_higher_order_shrinkage(
+        ex$X, m = m, Sigma = ex$Sigma, nameEstimator = name, t = t)
+      
+      expect_equal(path$alpha[[m + 1]], as.numeric(fixed$alpha),
+                   tolerance = 1e-6, info = paste(name, "m =", m))
+      # Mathematically equal, but not computed in the same way
+      expect_equal(path$loss_hat[m + 1], 1 - sum(fixed$hm * fixed$alpha),
+                   tolerance = 1e-6, info = paste(name, "m =", m))
+    }
+  }
+})

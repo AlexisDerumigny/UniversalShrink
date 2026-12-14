@@ -377,9 +377,34 @@ compute_M_oracle <- function(estimator_S, Sigma, m, Ip, p, method_invM,
   
   alpha = invM %*% hm
   
-  result = list(hm = hm, M = M, invM = invM, alpha = alpha)
+  result = list(hm = hm, M = M, invM = invM, alpha = alpha, s2 = s2)
   
   return (result)
+}
+
+# Path of the oracle higher-order shrinkage estimators of orders 0, ..., m_max
+# based on the estimator `estimator_S` (Moore-Penrose, ridge or MPR inverse),
+# see `compute_hos_path()`. The oracle moments are computed with the true Sigma.
+compute_oracle_hos_path <- function(estimator_S, Sigma, m_max, verbose = 0,
+                                    mpfr = FALSE, precBits = 2^16)
+{
+  p = nrow(Sigma)
+  
+  if (m_max == 0){
+    q1 = tr(Sigma) / p
+    q2 = tr(Sigma %*% Sigma) / p
+    return (compute_hos_path(
+      hm = q1, all_tr = numeric(0), M00 = q2, L0 = 1 - q1^2 / q2,
+      loss_direction = "decreasing"))
+  }
+  
+  resultM = compute_M_oracle(
+    estimator_S = estimator_S, Sigma = Sigma, m = m_max, Ip = diag(nrow = p),
+    p = p, method_invM = "recursive", verbose = verbose - 1,
+    mpfr = mpfr, precBits = precBits)
+  
+  return (hos_path_precision_from_M(
+    resultM, verbose = verbose - 1, mpfr = mpfr, precBits = precBits))
 }
 
 
