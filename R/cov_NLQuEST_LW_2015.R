@@ -50,7 +50,9 @@
 #' eigenvalues. By default, \code{maxit = 1000}.
 #'
 #' @template returns-EstimatedCovarianceMatrix
-#' The object also contains the components \code{tau} (the estimated
+#'
+#' @details
+#' The returned object also contains the components \code{tau} (the estimated
 #' population eigenvalues \eqn{\hat{\tau}_n}, in increasing order),
 #' \code{d} (the shrunk eigenvalues \eqn{\hat{d}_i}, corresponding to the
 #' sample eigenvalues in increasing order) and \code{optimization} (details
@@ -194,7 +196,9 @@ quest_sample_eigen <- function(X, centeredCov, n_eff)
 #' @inheritParams cov_with_centering
 #'
 #' @template returns-EstimatedCovarianceMatrix
-#' The object also contains the components \code{tau} (the eigenvalues of
+#'
+#' @details
+#' The returned object also contains the components \code{tau} (the eigenvalues of
 #' \code{Sigma}, in increasing order) and \code{d} (the shrunk eigenvalues
 #' \eqn{d^{or}_i}, corresponding to the sample eigenvalues in increasing
 #' order).
