@@ -328,3 +328,340 @@ quest_solve_y <- function(xi, s, w, c, is_endpoint = rep(FALSE, length(xi)),
 
   return (sqrt(v))
 }
+
+
+# Step 4: density -------------------------------------------------------------
+
+#' Density of the limiting sample spectral distribution on the grid
+#'
+#' Maps each point z = xi + i y of u-space to x = Delta(z) and computes the
+#' density F'(x) = Im(-1/z) / (c pi) (Ledoit and Wolf, 2017, Section 8).
+#'
+#' @return a list with components `x` and `f`.
+#'
+#' @noRd
+quest_density <- function(xi, y, s, w, c)
+{
+  z = complex(real = xi, imaginary = y)
+  
+  m_LH = as.vector((1 / outer(z, s, FUN = function(z, s) s - z)) %*% (w * s))
+  x = Re(z - c * z * m_LH)
+  f = y / (c * pi * (xi^2 + y^2))
+  
+  return (list(x = x, f = f))
+}
+
+
+# Step 5: c.d.f. ----------------------------------------------------------------
+
+#' Cumulative distribution function on the grid
+#'
+#' Trapezoidal integration of the density on each interval of the support,
+#' renormalized so that the mass of each interval is exact
+#' (Ledoit and Wolf, 2017, Section 9).
+#'
+#' @param interval index of the interval of each grid point
+#' @param F_start,F_end values of F at the beginning and the end of each
+#' interval of the support.
+#'
+#' @return a list with the vector `F` of values of the c.d.f. on the grid, as
+#' well as `F_tilde` (before renormalization), needed for the Jacobian.
+#'
+#' @noRd
+quest_cdf <- function(x, f, interval, F_start, F_end)
+{
+  F_values = F_tilde = numeric(length(x))
+  
+  for (i in seq_along(F_start)) {
+    idx = which(interval == i)
+    xi = x[idx]
+    fi = f[idx]
+    increments = c(0, diff(xi) * (fi[-1] + fi[-length(fi)]) / 2)
+    F_tilde_i = F_start[i] + cumsum(increments)
+    
+    F_tilde[idx] = F_tilde_i
+    F_values[idx] = F_start[i] + (F_tilde_i - F_start[i]) *
+      (F_end[i] - F_start[i]) / (F_tilde_i[length(idx)] - F_start[i])
+    
+    # Exact values at the endpoints
+    F_values[idx[length(idx)]] = F_end[i]
+  }
+  
+  return (list(F = F_values, F_tilde = F_tilde))
+}
+
+
+# Step 6: discretization into p sample eigenvalues -------------------------------
+
+#' Primitive of the piecewise linear quantile function
+#'
+#' The quantile function F^{-1} is approximated by the piecewise linear
+#' function going through the points (F_j, x_j). This function computes
+#' X(alpha) = int_{F_1}^{alpha} F^{-1}(v) dv
+#' (Ledoit and Wolf, 2017, Section 10.1), as well as the matrices of partial
+#' derivatives of X(alpha) with respect to the F_j and x_j if
+#' `derivatives = TRUE`.
+#'
+#' @param F_knots,x_knots knots of the piecewise linear quantile function,
+#' with `F_knots` non-decreasing.
+#' @param alpha vector of values at which the primitive is evaluated.
+#'
+#' @noRd
+quest_quantile_primitive <- function(F_knots, x_knots, alpha,
+                                     derivatives = FALSE)
+{
+  n_knots = length(F_knots)
+  dF = diff(F_knots)
+  areas = dF * (x_knots[-1] + x_knots[-n_knots]) / 2
+  cum_areas = c(0, cumsum(areas))
+  
+  # Segment containing each alpha (only segments of positive length)
+  positive = which(dF > 0)
+  segment = positive[pmax(1, findInterval(alpha, F_knots[positive]))]
+  
+  delta = dF[segment]
+  a = pmin(pmax(alpha - F_knots[segment], 0), delta)
+  slope = x_knots[segment + 1] - x_knots[segment]
+  
+  X = cum_areas[segment] + a * x_knots[segment] + a^2 / (2 * delta) * slope
+  
+  if (!derivatives) {
+    return (list(X = X))
+  }
+  
+  # Derivatives of the cumulative areas: cum_dF[l, ] is the gradient with
+  # respect to F_knots of the sum of the areas of segments 1, ..., l-1.
+  n_seg = n_knots - 1
+  grad_F = matrix(0, nrow = n_seg, ncol = n_knots)
+  grad_x = matrix(0, nrow = n_seg, ncol = n_knots)
+  mid = (x_knots[-1] + x_knots[-n_knots]) / 2
+  grad_F[cbind(1:n_seg, 1:n_seg)] = - mid
+  grad_F[cbind(1:n_seg, 2:n_knots)] = mid
+  grad_x[cbind(1:n_seg, 1:n_seg)] = dF / 2
+  grad_x[cbind(1:n_seg, 2:n_knots)] = dF / 2
+  
+  cum_grad_F = rbind(0, apply(grad_F, 2, cumsum))
+  cum_grad_x = rbind(0, apply(grad_x, 2, cumsum))
+  
+  dX_dF = cum_grad_F[segment, , drop = FALSE]
+  dX_dx = cum_grad_x[segment, , drop = FALSE]
+  
+  # Derivatives of the partial area of the current segment
+  rows = seq_along(alpha)
+  dX_dF[cbind(rows, segment)] = dX_dF[cbind(rows, segment)] -
+    x_knots[segment] + slope * (- a / delta + a^2 / (2 * delta^2))
+  dX_dF[cbind(rows, segment + 1)] = dX_dF[cbind(rows, segment + 1)] -
+    slope * a^2 / (2 * delta^2)
+  dX_dx[cbind(rows, segment)] = dX_dx[cbind(rows, segment)] +
+    a - a^2 / (2 * delta)
+  dX_dx[cbind(rows, segment + 1)] = dX_dx[cbind(rows, segment + 1)] +
+    a^2 / (2 * delta)
+  
+  return (list(X = X, dX_dF = dX_dF, dX_dx = dX_dx))
+}
+
+
+#' Discretization of the limiting sample spectral distribution
+#'
+#' Computes the p "smoothed" quantiles
+#' q_i = p * int_{(i-1)/p}^{i/p} F^{-1}(v) dv,
+#' following Ledoit and Wolf (2017, Section 10).
+#'
+#' @param F_knots,x_knots values of the c.d.f. and of x on the grid.
+#' @param p number of eigenvalues.
+#' @param n_zero number of zero sample eigenvalues, equal to p * F(0).
+#'
+#' @noRd
+quest_quantiles <- function(F_knots, x_knots, p, n_zero, derivatives = FALSE)
+{
+  kappa = n_zero:p
+  primitive = quest_quantile_primitive(
+    F_knots = F_knots, x_knots = x_knots, alpha = kappa / p,
+    derivatives = derivatives)
+  
+  q = c(rep(0, n_zero), p * diff(primitive$X))
+  
+  if (!derivatives) {
+    return (list(q = q))
+  }
+  
+  n_kappa = length(kappa)
+  dq_dF = rbind(matrix(0, nrow = n_zero, ncol = length(F_knots)),
+                p * (primitive$dX_dF[-1, , drop = FALSE] -
+                       primitive$dX_dF[-n_kappa, , drop = FALSE]))
+  dq_dx = rbind(matrix(0, nrow = n_zero, ncol = length(F_knots)),
+                p * (primitive$dX_dx[-1, , drop = FALSE] -
+                       primitive$dX_dx[-n_kappa, , drop = FALSE]))
+  
+  return (list(q = q, dq_dF = dq_dF, dq_dx = dq_dx))
+}
+
+
+# The QuEST function ------------------------------------------------------------
+
+#' QuEST function of Ledoit and Wolf (2015)
+#'
+#' Computes the Quantized Eigenvalues Sampling Transform (QuEST) function
+#' \eqn{Q_{n,p}(\mathbf{t})}, which maps a vector of \eqn{p} population
+#' eigenvalues \eqn{\mathbf{t}} to the vector of \eqn{p} sample eigenvalues
+#' that are expected under large-dimensional asymptotics for a sample of size
+#' \eqn{n}.
+#'
+#' For \eqn{z \in \mathbb{C}^+}, let \eqn{m = m_{n,p}^{\mathbf{t}}(z)} be the
+#' unique solution in
+#' \eqn{\{m \in \mathbb{C} : -(n-p)/(nz) + (p/n) m \in \mathbb{C}^+\}} of
+#' \deqn{m = \frac{1}{p} \sum_{i=1}^p
+#' \frac{1}{t_i (1 - p/n - (p/n) z m) - z}.}
+#' This is the Stieltjes transform of the limiting distribution
+#' \eqn{F_{n,p}^{\mathbf{t}}} of the sample eigenvalues. The QuEST function is
+#' then defined by
+#' \deqn{q_{n,p}^i(\mathbf{t}) = p \int_{(i-1)/p}^{i/p}
+#' \left(F_{n,p}^{\mathbf{t}}\right)^{-1}(u) \, du,
+#' \quad i = 1, \dots, p.}
+#'
+#' The numerical implementation follows the six steps of Ledoit and Wolf
+#' (2017): computation of the support of \eqn{F_{n,p}^{\mathbf{t}}} in
+#' u-space (after the change of variable
+#' \eqn{u = -1 / \breve{m}_{\underline{F}}(x)}), choice of a grid on this
+#' support, resolution of the fundamental equation on the grid, computation
+#' of the density, of the c.d.f., and discretization into \eqn{p} sample
+#' eigenvalues. The Jacobian of the QuEST function is computed analytically.
+#'
+#' @param t vector of \eqn{p} non-negative population eigenvalues
+#' (not all zero).
+#' @param n sample size. Note that, when the sample covariance matrix is
+#' computed with centering, this should be the effective sample size
+#' \eqn{n - 1}.
+#' @param jacobian if \code{TRUE}, the Jacobian matrix of the QuEST function
+#' is also computed.
+#' @param grid_factor the number of interior grid points in each interval of
+#' the support is \code{grid_factor} times the number of population
+#' eigenvalues corresponding to this interval. The default value \code{1}
+#' corresponds to the choice of Ledoit and Wolf (2017).
+#'
+#' @return a list with components
+#' - \code{q}: the vector of the \eqn{p} sample eigenvalues
+#'   \eqn{q_{n,p}^i(\mathbf{t})}, in increasing order.
+#' - \code{jacobian}: if \code{jacobian = TRUE}, the \eqn{p \times p} matrix
+#'   whose \eqn{(i,k)}-th entry is \eqn{\partial q_{n,p}^i / \partial t_k}.
+#'   Otherwise, \code{NULL}.
+#' - \code{support}: a data frame describing the intervals of the support,
+#'   with the endpoints in u-space (\code{u_lower}, \code{u_upper}) and in
+#'   x-space (\code{x_lower}, \code{x_upper}), as well as the number of
+#'   population eigenvalues corresponding to each interval (\code{n_eigen}).
+#' - \code{grid}: a data frame with the grid points in u-space
+#'   (\code{u + i y}), the corresponding points \code{x} in the support of
+#'   \eqn{F_{n,p}^{\mathbf{t}}}, the density \code{f} and the c.d.f. \code{F}
+#'   at these points.
+#' - \code{F0}: the mass of \eqn{F_{n,p}^{\mathbf{t}}} at zero.
+#' - \code{n}, \code{p}, \code{c}: the sample size, the dimension and the
+#'   concentration ratio \eqn{p/n}.
+#'
+#' @references
+#' Ledoit, O., & Wolf, M. (2015).
+#' Spectrum estimation: A unified framework for covariance matrix estimation
+#' and PCA in large dimensions.
+#' Journal of Multivariate Analysis, 139, 360-384.
+#' \doi{10.1016/j.jmva.2015.04.006}
+#'
+#' Ledoit, O., & Wolf, M. (2017).
+#' Numerical implementation of the QuEST function.
+#' Computational Statistics & Data Analysis, 115, 199-223.
+#' \doi{10.1016/j.csda.2017.06.004}
+#'
+#' @seealso [cov_NLQuEST_LW_2015()] for the nonlinear shrinkage estimator of
+#' the covariance matrix based on the QuEST function.
+#'
+#' @examples
+#' # Marchenko-Pastur case: all population eigenvalues are equal to 1
+#' result = QuEST(t = rep(1, 100), n = 200)
+#' plot(result$grid$x, result$grid$f, type = "l",
+#'      xlab = "x", ylab = "density")
+#' range(result$q) # close to (1 - sqrt(1/2))^2 and (1 + sqrt(1/2))^2
+#'
+#' # Population eigenvalues 1, 3 and 10
+#' t = rep(c(1, 3, 10), times = c(40, 30, 30))
+#' result = QuEST(t = t, n = 1000)
+#' plot(result$grid$x, result$grid$f, type = "l",
+#'      xlab = "x", ylab = "density")
+#' result$support
+#'
+#' @export
+QuEST <- function(t, n, jacobian = FALSE, grid_factor = 1)
+{
+  if (!is.numeric(t) || length(t) == 0 || any(!is.finite(t)) || any(t < 0) ||
+      all(t == 0)) {
+    stop(UniversalShrink_error_condition_base(
+      message = paste0("`t` must be a vector of finite non-negative numbers, ",
+                       "not all equal to zero."),
+      subclass = "InvalidArgumentError",
+      argument = "t"))
+  }
+  if (!is.numeric(n) || length(n) != 1 || !is.finite(n) || n <= 0) {
+    stop(UniversalShrink_error_condition_base(
+      message = "`n` must be a positive number.",
+      subclass = "InvalidArgumentError",
+      argument = "n"))
+  }
+  
+  p = length(t)
+  c = p / n
+  
+  # Step 0: grouping
+  groups = quest_group_eigenvalues(t)
+  s = groups$s
+  w = groups$w
+  
+  # Step 1: support in u-space
+  support = quest_support(s = s, w = w, c = c, p = p)
+  
+  # Mass at zero, and values of F at the end of each interval of the support
+  # (Bai and Silverstein, 1999)
+  F0 = max(0, 1 - n / p, groups$p0 / p)
+  n_zero = round(p * F0)
+  F_end = (groups$p0 + cumsum(support$n_eigen)) / p
+  F_start = c(F0, F_end[-length(F_end)])
+  
+  # Step 2: grid
+  grid = quest_grid(support = support, grid_factor = grid_factor)
+  is_endpoint = grid$weight %in% c(0, 1)
+  
+  # Step 3: fundamental equation
+  y = quest_solve_y(xi = grid$xi, s = s, w = w, c = c,
+                    is_endpoint = is_endpoint)
+  
+  # Step 4: density
+  density = quest_density(xi = grid$xi, y = y, s = s, w = w, c = c)
+  
+  # Step 5: c.d.f.
+  cdf = quest_cdf(x = density$x, f = density$f, interval = grid$interval,
+                  F_start = F_start, F_end = F_end)
+  
+  # Step 6: quantiles
+  quantiles = quest_quantiles(F_knots = cdf$F, x_knots = density$x, p = p,
+                              n_zero = n_zero, derivatives = jacobian)
+  
+  if (jacobian) {
+    J = quest_jacobian(t = t, c = c, support = support, grid = grid, y = y,
+                       density = density, cdf = cdf, quantiles = quantiles,
+                       F_start = F_start, F_end = F_end)
+  } else {
+    J = NULL
+  }
+  
+  endpoints_x = density$x[is_endpoint]
+  
+  result = list(
+    q = quantiles$q,
+    jacobian = J,
+    support = data.frame(u_lower = support$u_lower,
+                         u_upper = support$u_upper,
+                         x_lower = endpoints_x[c(TRUE, FALSE)],
+                         x_upper = endpoints_x[c(FALSE, TRUE)],
+                         n_eigen = support$n_eigen),
+    grid = data.frame(interval = grid$interval, u = grid$xi, y = y,
+                      x = density$x, f = density$f, F = cdf$F),
+    F0 = F0, n = n, p = p, c = c)
+  
+  return (result)
+}

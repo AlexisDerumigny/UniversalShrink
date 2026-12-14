@@ -94,3 +94,91 @@ test_that("quest_solve_y agrees with the Marchenko-Pastur case", {
 
   expect_equal((1 - xi)^2 + y^2, rep(c, length(xi)), tolerance = 1e-12)
 })
+
+
+# Density of the Marchenko-Pastur distribution (continuous part)
+density_MP <- function(x, c)
+{
+  a = (1 - sqrt(c))^2
+  b = (1 + sqrt(c))^2
+  result = numeric(length(x))
+  inside = x > a & x < b
+  result[inside] = sqrt((b - x[inside]) * (x[inside] - a)) /
+    (2 * pi * c * x[inside])
+  return (result)
+}
+
+
+test_that("QuEST recovers the Marchenko-Pastur distribution", {
+  p = 100
+  for (c in c(0.5, 2)) {
+    result = QuEST(t = rep(1, p), n = p / c)
+    
+    expect_equal(result$support$x_lower, (1 - sqrt(c))^2, tolerance = 1e-10)
+    expect_equal(result$support$x_upper, (1 + sqrt(c))^2, tolerance = 1e-10)
+    expect_equal(result$grid$f, density_MP(result$grid$x, c),
+                 tolerance = 1e-6)
+    expect_equal(result$F0, max(0, 1 - 1 / c))
+    
+    # Quantiles agree with a much finer grid
+    result_fine = QuEST(t = rep(1, p), n = p / c, grid_factor = 50)
+    expect_equal(result$q, result_fine$q, tolerance = 1e-3)
+  }
+})
+
+
+test_that("QuEST returns sorted eigenvalues with the right trace and zeros", {
+  t = rep(c(1, 3, 10), times = c(40, 30, 30))
+  
+  for (n in c(1000, 150, 50)) {
+    result = QuEST(t = t, n = n)
+    
+    expect_length(result$q, 100)
+    expect_true(all(diff(result$q) >= 0))
+    expect_equal(sum(result$q), sum(t), tolerance = 5e-3)
+    
+    n_zero = max(0, 100 - n)
+    expect_equal(result$q[seq_len(n_zero)], rep(0, n_zero))
+    expect_true(all(result$q[(n_zero + 1):100] > 0))
+    
+    # The grid points are mapped into the support
+    expect_true(all(diff(result$grid$x) >= 0))
+    expect_true(all(diff(result$grid$F) >= 0))
+    expect_equal(result$grid$F[nrow(result$grid)], 1)
+  }
+  
+  # Spectral separation: the number of eigenvalues in each cluster is exact
+  result = QuEST(t = t, n = 10000)
+  expect_equal(result$support$n_eigen, c(40, 30, 30))
+  expect_true(all(result$q[1:40] < result$support$x_upper[1]))
+  expect_true(all(result$q[41:70] > result$support$x_lower[2] &
+                    result$q[41:70] < result$support$x_upper[2]))
+})
+
+
+test_that("QuEST is scale-equivariant and permutation-invariant", {
+  t = seq(1, 10, length.out = 50)
+  result = QuEST(t = t, n = 80)
+  
+  expect_equal(QuEST(t = 3 * t, n = 80)$q, 3 * result$q)
+  expect_equal(QuEST(t = rev(t), n = 80)$q, result$q)
+})
+
+
+test_that("QuEST handles zero population eigenvalues", {
+  t = c(rep(0, 10), seq(1, 5, length.out = 40))
+  result = QuEST(t = t, n = 100)
+  
+  expect_equal(result$F0, 10 / 50)
+  expect_equal(result$q[1:10], rep(0, 10))
+  expect_true(all(result$q[11:50] > 0))
+  expect_equal(sum(result$q), sum(t), tolerance = 5e-3)
+})
+
+
+test_that("QuEST checks its arguments", {
+  expect_error(QuEST(t = c(1, -1), n = 10), class = "InvalidArgumentError")
+  expect_error(QuEST(t = c(0, 0), n = 10), class = "InvalidArgumentError")
+  expect_error(QuEST(t = c(1, NA), n = 10), class = "InvalidArgumentError")
+  expect_error(QuEST(t = c(1, 2), n = 0), class = "InvalidArgumentError")
+})
