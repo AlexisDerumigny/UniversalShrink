@@ -134,10 +134,40 @@ ridge_higher_order_shrinkage <- function(
     X, m = 3, centeredCov = TRUE, t = NULL, 
     optimizationControls = NULL, verbose = 0, 
     method_invM = "recursive", mpfr = FALSE, precBits = 2^16,
-    warn_large_m = TRUE)
+    warn_large_m = TRUE,
+    m_max = 5, epsilon = 0.01, criterion = "relative_loss_decrease")
 {
   call_ = match.call()
-  check_large_m(warn = warn_large_m, p = ncol(X), m = m, call = call_)
+  
+  selection = NULL
+  
+  if (identical(m, "auto")){
+    check_large_m(warn = warn_large_m, p = ncol(X), m = m_max, call = call_)
+    check_Rmpfr(mpfr)
+    
+    prep = prepare_ridge_type_selection(
+      X = X, centeredCov = centeredCov, t = t,
+      optimizationControls = optimizationControls, verbose = verbose)
+    
+    selected = select_m_and_t(
+      path_fun = function(t_){
+        compute_ridge_hos_path(X = X, prep = prep, t = t_, m_max = m_max,
+                               centeredCov = centeredCov, verbose = verbose,
+                               mpfr = mpfr, precBits = precBits)
+      },
+      grid = prep$grid, criterion = criterion, m_max = m_max,
+      epsilon = epsilon, call = call_)
+    
+    m = selected$m
+    t = selected$t
+    selection = selected$selection
+    
+    if (verbose > 0){
+      cat("*  Selected m = ", m, "\n")
+    }
+  } else {
+    check_large_m(warn = warn_large_m, p = ncol(X), m = m, call = call_)
+  }
   
   if (m == 0) {
     return (precision_higher_order_m0(
@@ -145,7 +175,8 @@ ridge_higher_order_shrinkage <- function(
       centeredCov = centeredCov,
       method = "Ridge higher-order shrinkage",
       call = call_,
-      verbose = verbose
+      verbose = verbose,
+      selection = selection
     ) )
   }
   
@@ -162,6 +193,33 @@ ridge_higher_order_shrinkage <- function(
       method_invM = method_invM, call_ = call_, mpfr = mpfr, precBits = precBits, 
       warn_large_m = warn_large_m)
   }
+  
+  result$selection = selection
+  
+  return (result)
+}
+
+# Path of the ridge higher-order shrinkage estimators of orders 0, ..., m_max
+# for a given t, see `compute_hos_path()`.
+compute_ridge_hos_path <- function(X, prep, t, m_max, centeredCov, verbose = 0,
+                                   mpfr = FALSE, precBits = 2^16)
+{
+  if (m_max == 0){
+    return (compute_hos_path(
+      hm = prep$q1, all_tr = numeric(0), M00 = prep$q2,
+      L0 = 1 - prep$q1^2 / prep$q2, loss_direction = "decreasing"))
+  }
+  
+  ridge_ = ridge(X = X, centeredCov = centeredCov, t = t,
+                 verbose = verbose - 1, method_inversion = "auto")
+  
+  estimatedM = compute_M_t_ridge(
+    m = m_max, c_n = prep$c_n, q1 = prep$q1, q2 = prep$q2,
+    S_t_inverse = as.matrix(ridge_), t = t, method_invM = "recursive",
+    verbose = verbose - 2, mpfr = mpfr, precBits = precBits)
+  
+  return (hos_path_precision_from_M(
+    estimatedM, verbose = verbose - 2, mpfr = mpfr, precBits = precBits))
 }
 
 

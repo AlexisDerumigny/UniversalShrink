@@ -241,6 +241,91 @@ compute_joint_hos_path <- function(path_fun, grid, call = NULL)
 }
 
 
+#' Joint selection of m and t from a grid of t
+#' 
+#' @inheritParams select_m_from_path
+#' @inheritParams compute_joint_hos_path
+#' 
+#' @returns a list with the selected order `m`, the corresponding `t` (the
+#' minimizer over the grid of the estimated loss of order `m`, `NA` if `m = 0`),
+#' and a data frame `selection` with columns `m`, `loss_hat` (minimum over the
+#' grid), `rel_gain` (sup criterion) and `t_hat`.
+#' 
+#' @noRd
+select_m_and_t <- function(path_fun, grid, criterion, m_max, epsilon,
+                           call = NULL)
+{
+  joint = compute_joint_hos_path(path_fun = path_fun, grid = grid, call = call)
+  m = select_m_from_path(joint, criterion = criterion, m_max = m_max,
+                         epsilon = epsilon, call = call)
+  
+  selection = data.frame(m = joint$m, loss_hat = joint$loss_hat,
+                         rel_gain = joint$rel_gain, t_hat = joint$t_hat)
+  # The order 0 does not depend on t
+  selection$t_hat[1] = NA_real_
+  
+  t = selection$t_hat[m + 1]
+  
+  return (list(m = m, t = t, selection = selection))
+}
+
+
+#' Quantities common to the ridge-type estimators, for the selection of m
+#' 
+#' @param t the value of `t` if it is known, `NULL` otherwise.
+#' @inheritParams cov_with_centering
+#' @inheritParams ridge_higher_order_shrinkage
+#' 
+#' @returns a list with `n`, `p`, `c_n`, `S`, `q1`, `q2`, and `grid`, the grid
+#' of values of `t` on which the selection is performed: `t` if it is known,
+#' otherwise `optimizationControls$grid` or the default grid.
+#' 
+#' @noRd
+prepare_ridge_type_selection <- function(X, centeredCov, t, optimizationControls,
+                                         verbose = 0)
+{
+  n = nrow(X)
+  p = ncol(X)
+  
+  c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov,
+                       verbose = verbose)
+  S = cov_with_centering(X = X, centeredCov = centeredCov)
+  q1 = tr(S) / p
+  q2 = tr(S %*% S) / p - c_n * q1^2
+  
+  if (!is.null(t)){
+    grid = t
+  } else if (!is.null(optimizationControls$grid)){
+    grid = optimizationControls$grid
+  } else {
+    grid = grid_optimization_default(
+      S = S, c_n = c_n, p = p, n = n, centeredCov = centeredCov,
+      max_length = optimizationControls$max_length, verbose = verbose)
+  }
+  
+  return (list(n = n, p = p, c_n = c_n, S = S, q1 = q1, q2 = q2, grid = grid))
+}
+
+
+#' Path of estimators from the output of the `compute_M_t_*` functions
+#' 
+#' @param estimatedM output of `compute_M_t_ridge()` or `compute_M_t_MPR()`
+#' @param q1 first moment, only used to compute the loss at order 0.
+#' 
+#' @noRd
+hos_path_precision_from_M <- function(estimatedM, verbose = 0,
+                                      mpfr = FALSE, precBits = 2^16)
+{
+  s2 = estimatedM$s2
+  hm = estimatedM$hm
+  
+  return (compute_hos_path(
+    hm = hm, all_tr = s2[-1], M00 = s2[1], L0 = 1 - hm[1]^2 / s2[1],
+    loss_direction = "decreasing", verbose = verbose,
+    mpfr = mpfr, precBits = precBits))
+}
+
+
 #' Criterion: relative decrease of the estimated loss
 #' 
 #' Returns the first order `m` such that the estimated relative gain of
