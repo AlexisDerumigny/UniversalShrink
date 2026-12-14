@@ -36,18 +36,30 @@ test_that("cov_NLQuEST_LW_2015 works better than the sample covariance", {
 
 test_that("cov_NLQuEST_LW_2015 is rotation-equivariant and scale-equivariant", {
   ex = make_QuEST_example(p = 20, n = 40)
-  estimate = cov_NLQuEST_LW_2015(ex$X)
-
   set.seed(2)
   W = qr.Q(qr(matrix(rnorm(20 * 20), 20, 20)))
+  
+  # The oracle estimator is a deterministic function of the data and of Sigma,
+  # so that equivariance holds up to rounding errors.
+  oracle = cov_NLQuEST_oracle_LW_2015(ex$X, Sigma = ex$Sigma)
+  oracle_rotated = cov_NLQuEST_oracle_LW_2015(
+    ex$X %*% W, Sigma = t(W) %*% ex$Sigma %*% W)
+  expect_equal(as.matrix(oracle_rotated), t(W) %*% as.matrix(oracle) %*% W,
+               tolerance = 1e-8)
+  oracle_scaled = cov_NLQuEST_oracle_LW_2015(3 * ex$X, Sigma = 9 * ex$Sigma)
+  expect_equal(as.matrix(oracle_scaled), 9 * as.matrix(oracle),
+               tolerance = 1e-8)
+  
+  # The bona fide estimator relies on a numerical optimization, whose path
+  # depends on rounding errors (and therefore on the platform). For such a
+  # small p, it may stop at a slightly different near-optimum.
+  estimate = cov_NLQuEST_LW_2015(ex$X)
   estimate_rotated = cov_NLQuEST_LW_2015(ex$X %*% W)
-  # Up to the precision of the numerical optimization
   expect_equal(as.matrix(estimate_rotated),
-               t(W) %*% as.matrix(estimate) %*% W, tolerance = 1e-2)
-
+               t(W) %*% as.matrix(estimate) %*% W, tolerance = 0.1)
   estimate_scaled = cov_NLQuEST_LW_2015(3 * ex$X)
   expect_equal(as.matrix(estimate_scaled), 9 * as.matrix(estimate),
-               tolerance = 1e-2)
+               tolerance = 0.1)
 })
 
 
