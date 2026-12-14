@@ -767,3 +767,94 @@ QuEST <- function(t, n, jacobian = FALSE, grid_factor = 1)
   
   return (result)
 }
+
+
+# Estimation of the population eigenvalues --------------------------------------
+
+#' Estimation of the population eigenvalues by inversion of the QuEST function
+#'
+#' Computes the estimator of Ledoit and Wolf (2015, Eq. (2.19))
+#' \deqn{\hat{\tau} = \arg\min_{t \in [0, \infty)^p} \frac{1}{p}
+#' \sum_{i=1}^p (q_{n,p}^i(t) - \lambda_i)^2,}
+#' using `stats::optim` with method `"L-BFGS-B"` and the analytical gradient
+#' of the objective function.
+#'
+#' Since the QuEST function is homogeneous of degree 1, the problem is solved
+#' for the rescaled eigenvalues `lambda / mean(lambda)`, and the solution is
+#' then scaled back.
+#'
+#' @param lambda vector of the p sample eigenvalues.
+#' @param n (effective) sample size.
+#' @param optim_control list of control parameters passed to `stats::optim`.
+#' @param lower_bound lower bound on the rescaled population eigenvalues,
+#' to keep them strictly positive.
+#'
+#' @return a list with components `tau` (the estimated population eigenvalues,
+#' sorted in increasing order), `initial_value`, `objective`, `convergence`,
+#' `message` and `counts` (as returned by `stats::optim`).
+#'
+#' @noRd
+estimate_eigenvalues_QuEST <- function(lambda, n, optim_control = list(),
+                                       lower_bound = 1e-6, verbose = 0)
+{
+  p = length(lambda)
+  lambda = sort(lambda)
+  scale = mean(lambda)
+  lambda_scaled = lambda / scale
+  
+  # Initial value
+  if (p <= n) {
+    t0 = lambda_scaled
+  } else {
+    # Interpolation of the non-zero eigenvalues, rescaled to the right trace
+    nonzero = utils::tail(lambda_scaled, floor(n))
+    t0 = stats::approx(x = seq(0, 1, length.out = length(nonzero)),
+                       y = nonzero,
+                       xout = seq(0, 1, length.out = p))$y
+    t0 = t0 / mean(t0)
+  }
+  t0 = pmax(t0, lower_bound)
+  
+  # Caching, since `optim` calls `fn` and `gr` at the same points
+  last_t = NULL
+  last_result = NULL
+  evaluate = function(t) {
+    if (!identical(t, last_t)) {
+      last_result <<- QuEST(t = t, n = n, jacobian = TRUE)
+      last_t <<- t
+    }
+    return (last_result)
+  }
+  fn = function(t) {
+    result = evaluate(t)
+    return (mean((result$q - lambda_scaled)^2))
+  }
+  gr = function(t) {
+    result = evaluate(t)
+    return (as.vector(2 / p * crossprod(result$jacobian,
+                                        result$q - lambda_scaled)))
+  }
+  
+  control = utils::modifyList(list(maxit = 1000), optim_control)
+  if (verbose > 0) {
+    control$trace = max(control$trace, verbose)
+  }
+  
+  optimum = stats::optim(par = t0, fn = fn, gr = gr, method = "L-BFGS-B",
+                         lower = lower_bound, control = control)
+  
+  if (optimum$convergence != 0) {
+    warning(UniversalShrink_warning_condition_base(
+      message = paste0("The inversion of the QuEST function did not converge ",
+                       "(code ", optimum$convergence, "): ",
+                       optimum$message),
+      subclass = "QuESTConvergenceWarning"))
+  }
+  
+  return (list(tau = sort(optimum$par) * scale,
+               initial_value = sort(t0) * scale,
+               objective = optimum$value * scale^2,
+               convergence = optimum$convergence,
+               message = optimum$message,
+               counts = optimum$counts))
+}

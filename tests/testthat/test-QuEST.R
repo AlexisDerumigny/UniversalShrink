@@ -224,3 +224,40 @@ test_that("the Jacobian of QuEST satisfies Euler's identity", {
   expect_equal(as.vector(result$jacobian %*% t), result$q, tolerance = 1e-8)
   expect_null(QuEST(t, n = 60)$jacobian)
 })
+
+
+test_that("estimate_eigenvalues_QuEST inverts the QuEST function", {
+  tau = rep(c(1, 3, 10), times = c(20, 15, 15))
+  lambda = QuEST(tau, n = 100)$q
+  
+  estimate = estimate_eigenvalues_QuEST(lambda, n = 100)
+  
+  expect_equal(estimate$convergence, 0)
+  expect_equal(QuEST(estimate$tau, n = 100)$q, lambda, tolerance = 1e-3)
+  expect_lt(sqrt(mean((estimate$tau - tau)^2)), 0.1)
+  
+  # Scale equivariance
+  estimate_scaled = estimate_eigenvalues_QuEST(5 * lambda, n = 100)
+  expect_equal(estimate_scaled$tau, 5 * estimate$tau, tolerance = 1e-6)
+})
+
+
+test_that("estimate_eigenvalues_QuEST improves over the sample eigenvalues", {
+  set.seed(1)
+  
+  for (config in list(c(p = 60, n = 120), c(p = 60, n = 30))) {
+    p = config[["p"]]
+    n = config[["n"]]
+    tau = 1 + 10 * stats::qbeta(((1:p) - 0.5) / p, 1, 10)
+    X = matrix(rnorm(n * p), nrow = n, ncol = p) %*% diag(sqrt(tau))
+    lambda = sort(eigen(crossprod(X) / n, symmetric = TRUE,
+                        only.values = TRUE)$values)
+    lambda[seq_len(max(0, p - n))] = 0
+    
+    estimate = estimate_eigenvalues_QuEST(lambda, n = n)
+    
+    expect_length(estimate$tau, p)
+    expect_true(all(estimate$tau > 0))
+    expect_lt(mean((estimate$tau - tau)^2), mean((lambda - tau)^2) / 2)
+  }
+})
