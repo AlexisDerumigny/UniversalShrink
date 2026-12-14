@@ -599,6 +599,71 @@ quest_jacobian <- function(t, c, support, grid, y, density, cdf, quantiles,
 }
 
 
+# Steps 0 to 4 --------------------------------------------------------------------
+
+#' Check the arguments `t` and `n` of the QuEST function
+#'
+#' @noRd
+quest_check_arguments <- function(t, n, call = sys.call(-1))
+{
+  if (!is.numeric(t) || length(t) == 0 || any(!is.finite(t)) || any(t < 0) ||
+      all(t == 0)) {
+    stop(UniversalShrink_error_condition_base(
+      message = paste0("`t` must be a vector of finite non-negative numbers, ",
+                       "not all equal to zero."),
+      subclass = "InvalidArgumentError",
+      argument = "t",
+      call = call))
+  }
+  if (!is.numeric(n) || length(n) != 1 || !is.finite(n) || n <= 0) {
+    stop(UniversalShrink_error_condition_base(
+      message = "`n` must be a positive number.",
+      subclass = "InvalidArgumentError",
+      argument = "n",
+      call = call))
+  }
+
+  invisible(NULL)
+}
+
+
+#' Steps 0 to 4 of the QuEST function
+#'
+#' Computes the support, the grid, the solution of the fundamental equation
+#' and the density of the limiting sample spectral distribution on the grid.
+#'
+#' @noRd
+quest_density_on_grid <- function(t, n, grid_factor = 1, call = sys.call(-1))
+{
+  quest_check_arguments(t = t, n = n, call = call)
+
+  p = length(t)
+  c = p / n
+
+  # Step 0: grouping
+  groups = quest_group_eigenvalues(t)
+  s = groups$s
+  w = groups$w
+
+  # Step 1: support in u-space
+  support = quest_support(s = s, w = w, c = c, p = p)
+
+  # Step 2: grid
+  grid = quest_grid(support = support, grid_factor = grid_factor)
+  is_endpoint = grid$weight %in% c(0, 1)
+
+  # Step 3: fundamental equation
+  y = quest_solve_y(xi = grid$xi, s = s, w = w, c = c,
+                    is_endpoint = is_endpoint)
+
+  # Step 4: density
+  density = quest_density(xi = grid$xi, y = y, s = s, w = w, c = c)
+
+  return (list(p = p, c = c, groups = groups, support = support, grid = grid,
+               is_endpoint = is_endpoint, y = y, density = density))
+}
+
+
 # The QuEST function ------------------------------------------------------------
 
 #' QuEST function of Ledoit and Wolf (2015)
@@ -691,50 +756,24 @@ quest_jacobian <- function(t, c, support, grid, y, density, cdf, quantiles,
 #' @export
 QuEST <- function(t, n, jacobian = FALSE, grid_factor = 1)
 {
-  if (!is.numeric(t) || length(t) == 0 || any(!is.finite(t)) || any(t < 0) ||
-      all(t == 0)) {
-    stop(UniversalShrink_error_condition_base(
-      message = paste0("`t` must be a vector of finite non-negative numbers, ",
-                       "not all equal to zero."),
-      subclass = "InvalidArgumentError",
-      argument = "t"))
-  }
-  if (!is.numeric(n) || length(n) != 1 || !is.finite(n) || n <= 0) {
-    stop(UniversalShrink_error_condition_base(
-      message = "`n` must be a positive number.",
-      subclass = "InvalidArgumentError",
-      argument = "n"))
-  }
-  
-  p = length(t)
-  c = p / n
-  
-  # Step 0: grouping
-  groups = quest_group_eigenvalues(t)
-  s = groups$s
-  w = groups$w
-  
-  # Step 1: support in u-space
-  support = quest_support(s = s, w = w, c = c, p = p)
-  
+  # Steps 0 to 4
+  steps = quest_density_on_grid(t = t, n = n, grid_factor = grid_factor)
+  p = steps$p
+  c = steps$c
+  groups = steps$groups
+  support = steps$support
+  grid = steps$grid
+  is_endpoint = steps$is_endpoint
+  y = steps$y
+  density = steps$density
+
   # Mass at zero, and values of F at the end of each interval of the support
   # (Bai and Silverstein, 1999)
   F0 = max(0, 1 - n / p, groups$p0 / p)
   n_zero = round(p * F0)
   F_end = (groups$p0 + cumsum(support$n_eigen)) / p
   F_start = c(F0, F_end[-length(F_end)])
-  
-  # Step 2: grid
-  grid = quest_grid(support = support, grid_factor = grid_factor)
-  is_endpoint = grid$weight %in% c(0, 1)
-  
-  # Step 3: fundamental equation
-  y = quest_solve_y(xi = grid$xi, s = s, w = w, c = c,
-                    is_endpoint = is_endpoint)
-  
-  # Step 4: density
-  density = quest_density(xi = grid$xi, y = y, s = s, w = w, c = c)
-  
+
   # Step 5: c.d.f.
   cdf = quest_cdf(x = density$x, f = density$f, interval = grid$interval,
                   F_start = F_start, F_end = F_end)
