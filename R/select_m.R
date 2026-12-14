@@ -155,6 +155,92 @@ compute_cov_hos_path <- function(S, c_n, m_max, verbose = 0,
 }
 
 
+#' Joint path over a grid of regularization parameters t
+#' 
+#' For the estimators depending on a regularization parameter `t` (ridge and
+#' Moore-Penrose-ridge), `m` and `t` are selected jointly. For each `t` of the
+#' grid, `path_fun(t)` computes the path of the estimators of orders
+#' `0, ..., m_max`. For each order `k`, these paths are then aggregated into
+#' \itemize{
+#'   \item `loss_hat[k]`: the minimum over the grid of the estimated loss of
+#'   order `k`, reached at `t_hat[k]`;
+#'   \item `gain[k]`: the supremum over the grid of the absolute change of the
+#'   loss between orders `k - 1` and `k`;
+#'   \item `rel_gain[k] = gain[k] / loss_hat[k - 1]`, i.e. the supremum
+#'   criterion of the paper, with the minimum over `t` of the loss of order
+#'   `k - 1` as normalization.
+#' }
+#' The result has the same structure as the output of [compute_hos_path()]
+#' (with `loss_hat`, `rel_gain`, `m_max_valid`), so that the same selection
+#' criteria can be used.
+#' 
+#' A grid point `t` for which `path_fun` fails, or for which the path is
+#' invalid (see `compute_hos_path()`) beyond some order, is ignored for the
+#' orders that are not valid for it, both for the minimum of the loss and for
+#' the supremum of the gains. `m_max_valid` is the largest order that is valid
+#' for at least one grid point.
+#' 
+#' @param path_fun function of `t`, returning the output of
+#' `compute_hos_path()`.
+#' @param grid numeric vector of positive values of `t`.
+#' 
+#' @returns a list with the components `m`, `loss_hat`, `gain`, `rel_gain`,
+#' `t_hat`, `m_max_valid` and also the matrices `loss_matrix`, `gain_matrix`
+#' (one row per order, one column per element of `grid`) and `grid`.
+#' 
+#' @noRd
+compute_joint_hos_path <- function(path_fun, grid, call = NULL)
+{
+  if (!is.numeric(grid) || length(grid) == 0 || any(!is.finite(grid)) ||
+      any(grid <= 0)){
+    stop(UniversalShrink_error_condition_base(
+      message = "`grid` must be a non-empty vector of positive numbers.",
+      subclass = "InvalidArgumentError", call = call) )
+  }
+  
+  paths = lapply(grid, function(t){
+    tryCatch(path_fun(t), error = function(e) NULL)
+  })
+  
+  m_max_valid_by_t = vapply(
+    paths, function(path) if (is.null(path)) -1L else path$m_max_valid,
+    integer(1))
+  
+  if (all(m_max_valid_by_t < 0)){
+    stop(UniversalShrink_error_condition_base(
+      message = paste0(
+        "The computation of the estimators failed for all the values of ",
+        "t of the grid."),
+      subclass = c("NumericalError", "GridFailureError"), call = call) )
+  }
+  
+  K = max(m_max_valid_by_t)
+  loss_matrix = matrix(NA_real_, nrow = K + 1, ncol = length(grid))
+  gain_matrix = loss_matrix
+  
+  for (b in seq_along(grid)){
+    if (m_max_valid_by_t[b] >= 0){
+      rows = seq_len(m_max_valid_by_t[b] + 1)
+      loss_matrix[rows, b] = paths[[b]]$loss_hat
+      gain_matrix[rows, b] = paths[[b]]$gain
+    }
+  }
+  
+  # Every order <= K is valid for at least one grid point
+  loss_hat = apply(loss_matrix, 1, min, na.rm = TRUE)
+  t_hat = grid[apply(loss_matrix, 1, which.min)]
+  gain = apply(gain_matrix, 1, function(x){
+    if (all(is.na(x))) NA_real_ else max(x, na.rm = TRUE)
+  })
+  rel_gain = c(NA_real_, gain[-1] / loss_hat[-(K + 1)])
+  
+  return (list(m = 0:K, loss_hat = loss_hat, gain = gain, rel_gain = rel_gain,
+               t_hat = t_hat, m_max_valid = as.integer(K),
+               loss_matrix = loss_matrix, gain_matrix = gain_matrix,
+               grid = grid))
+}
+
+
 #' Criterion: relative decrease of the estimated loss
 #' 
 #' Returns the first order `m` such that the estimated relative gain of

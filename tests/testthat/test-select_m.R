@@ -153,3 +153,76 @@ test_that("select_m_from_path does not warn if the criterion is met before the i
     m <- select_m_from_path(path, criterion = function(path) 0L, m_max = 6L))
   expect_equal(m, 0L)
 })
+
+
+# Moments of the uniform distribution on {1, ..., 6}: the Hankel matrices M(k)
+# are positive definite for k <= 5.
+fake_moments <- sapply(1:6, function(j) mean((1:6)^j))
+
+make_fake_path_fun <- function(m_max = 3)
+{
+  # A path depending on t, built from the generic recursion
+  function(t){
+    hm = c(1.1, 0.9, 0.7 + t / 10, 0.5 - t / 20)[1:(m_max + 1)]
+    compute_hos_path(hm = hm, all_tr = fake_moments[1:(2 * m_max)], M00 = 1,
+                     L0 = 2, loss_direction = "decreasing")
+  }
+}
+
+
+test_that("compute_joint_hos_path with a single t reproduces the path", {
+  path_fun = make_fake_path_fun()
+  joint = compute_joint_hos_path(path_fun, grid = 0.5)
+  path = path_fun(0.5)
+  
+  expect_equal(path$m_max_valid, 3L)
+  expect_equal(joint$m, path$m)
+  expect_equal(joint$loss_hat, path$loss_hat)
+  expect_equal(joint$gain, path$gain)
+  expect_equal(joint$rel_gain[-1], path$rel_gain[-1])
+  expect_equal(joint$t_hat, rep(0.5, 4))
+})
+
+
+test_that("compute_joint_hos_path takes the minimum of the loss and the sup of the gain", {
+  path_fun = make_fake_path_fun()
+  grid = c(0.1, 0.5, 1, 2)
+  joint = compute_joint_hos_path(path_fun, grid = grid)
+  paths = lapply(grid, path_fun)
+  
+  loss = sapply(paths, function(path) path$loss_hat)
+  gain = sapply(paths, function(path) path$gain)
+  
+  expect_equal(joint$loss_hat, apply(loss, 1, min))
+  expect_equal(joint$t_hat, grid[apply(loss, 1, which.min)])
+  expect_equal(joint$gain[-1], apply(gain, 1, max)[-1])
+  expect_equal(joint$rel_gain[-1], joint$gain[-1] / joint$loss_hat[-4])
+  expect_equal(dim(joint$loss_matrix), c(4, 4))
+  
+  # The aggregated path can be used with the selection criteria
+  expect_equal(select_m_from_path(joint, epsilon = 1e30), 0L)
+})
+
+
+test_that("compute_joint_hos_path ignores failing or shorter grid points", {
+  good = make_fake_path_fun(m_max = 3)
+  short = make_fake_path_fun(m_max = 2)
+  path_fun = function(t){
+    if (t == 1) stop("failure")
+    if (t == 2) return (short(t)) # only orders 0, 1, 2
+    good(t)
+  }
+  
+  joint = compute_joint_hos_path(path_fun, grid = c(0.1, 1, 2))
+  expect_equal(joint$m_max_valid, 3L)
+  expect_false(any(is.na(joint$loss_hat)))
+  expect_true(all(is.na(joint$loss_matrix[, 2])))
+  expect_true(is.na(joint$loss_matrix[4, 3]))
+  # Order 3 is only valid for the first grid point
+  expect_equal(joint$t_hat[4], 0.1)
+  
+  expect_error(compute_joint_hos_path(function(t) stop("failure"), grid = 1),
+               class = "GridFailureError")
+  expect_error(compute_joint_hos_path(path_fun, grid = c(-1, 1)),
+               class = "InvalidArgumentError")
+})
