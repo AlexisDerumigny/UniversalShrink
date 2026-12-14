@@ -529,6 +529,35 @@ prepare_MoorePenrose <- function(X, centeredCov, verbose = 0)
 }
 
 
+# Path of the Moore-Penrose higher-order shrinkage estimators of orders
+# 0, ..., m_max, see `compute_hos_path()`.
+# The matrices M(m) and the vectors hm(m) are nested in m, so everything is
+# computed once for m_max. The recursive computation of the inverse of M is
+# always used here, whatever the `method_invM` used for the final estimator.
+compute_MP_hos_path <- function(prep, m_max, verbose = 0,
+                                mpfr = FALSE, precBits = 2^16)
+{
+  q1 = prep$q1
+  q2 = prep$q2
+  
+  if (m_max == 0){
+    return (compute_hos_path(
+      hm = q1, all_tr = numeric(0), M00 = q2, L0 = 1 - q1^2 / q2,
+      loss_direction = "decreasing"))
+  }
+  
+  estimatedM = compute_M_MoorePenrose(
+    m = m_max, prep = prep, method_invM = "recursive",
+    verbose = verbose - 1, mpfr = mpfr, precBits = precBits)
+  s2 = estimatedM$s2
+  
+  return (compute_hos_path(
+    hm = estimatedM$hm, all_tr = s2[-1], M00 = s2[1], L0 = 1 - q1^2 / s2[1],
+    loss_direction = "decreasing", verbose = verbose,
+    mpfr = mpfr, precBits = precBits))
+}
+
+
 # Computation of M, hm and alpha (and of the Hankel entries s2) for the
 # Moore-Penrose higher-order shrinkage estimator of order m.
 # This dispatches between the cases p < n_adjusted and p > n_adjusted.
@@ -655,8 +684,9 @@ compute_M_MoorePenrose <- function(m, prep, method_invM, verbose,
 #' @export
 #' 
 Moore_Penrose_higher_order_shrinkage <- function(
-    X, m, centeredCov = TRUE, method_invM = "recursive", verbose = 0,
-    mpfr = FALSE, precBits = 2^16, warn_large_m = TRUE)
+    X, m = "auto", centeredCov = TRUE, method_invM = "recursive", verbose = 0,
+    mpfr = FALSE, precBits = 2^16, warn_large_m = TRUE,
+    m_max = 5, epsilon = 0.01, criterion = "relative_loss_decrease")
 {
   call_ = match.call()
   check_Rmpfr(mpfr)
@@ -664,7 +694,28 @@ Moore_Penrose_higher_order_shrinkage <- function(
   # Get sizes of X
   n = nrow(X)
   p = ncol(X)
-  check_large_m(warn = warn_large_m, p = p, m = m, call = call_)
+  
+  selection = NULL
+  prep = NULL
+  
+  if (identical(m, "auto")){
+    check_large_m(warn = warn_large_m, p = p, m = m_max, call = call_)
+    
+    prep = prepare_MoorePenrose(X = X, centeredCov = centeredCov,
+                                verbose = verbose)
+    path = compute_MP_hos_path(prep = prep, m_max = m_max, verbose = verbose,
+                               mpfr = mpfr, precBits = precBits)
+    m = select_m_from_path(path, criterion = criterion, m_max = m_max,
+                           epsilon = epsilon, call = call_)
+    selection = data.frame(
+      m = path$m, loss_hat = path$loss_hat, rel_gain = path$rel_gain)
+    
+    if (verbose > 0){
+      cat("*  Selected m = ", m, "\n")
+    }
+  } else {
+    check_large_m(warn = warn_large_m, p = p, m = m, call = call_)
+  }
   
   if (m == 0) { 
     return (precision_higher_order_m0(
@@ -672,12 +723,15 @@ Moore_Penrose_higher_order_shrinkage <- function(
       centeredCov = centeredCov,
       method = "Moore-Penrose higher-order shrinkage",
       call = call_,
-      verbose = verbose
+      verbose = verbose,
+      selection = selection
     ) ) 
   }
   
-  prep = prepare_MoorePenrose(X = X, centeredCov = centeredCov,
-                              verbose = verbose)
+  if (is.null(prep)){
+    prep = prepare_MoorePenrose(X = X, centeredCov = centeredCov,
+                                verbose = verbose)
+  }
   Ip = diag(nrow = p)
   iS_MP_ = prep$iS_MP_
   
@@ -708,7 +762,9 @@ Moore_Penrose_higher_order_shrinkage <- function(
     v = estimatedM$v,
     method_invM = method_invM,
     method = "Moore-Penrose higher-order shrinkage",
-    call = call_
+    call = call_,
+    m = m,
+    selection = selection
   )
   
   return (result)
