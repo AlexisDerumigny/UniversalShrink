@@ -61,3 +61,40 @@ test_that("cov_NLQuEST_LW_2015 uses the effective sample size", {
   expect_false(noncentered$centeredCov)
   expect_false(isTRUE(all.equal(as.matrix(centered), as.matrix(noncentered))))
 })
+
+
+test_that("cov_NLQuEST_oracle_LW_2015 is close to the finite-sample oracle", {
+  for (config in list(c(p = 100, n = 200), c(p = 100, n = 50))) {
+    ex = make_QuEST_example(p = config[["p"]], n = config[["n"]])
+    
+    oracle = cov_NLQuEST_oracle_LW_2015(ex$X, Sigma = ex$Sigma)
+    
+    expect_s3_class(oracle, "EstimatedCovarianceMatrix")
+    expect_equal(oracle$tau, sort(diag(ex$Sigma)))
+    expect_true(all(oracle$d > 0))
+    
+    loss_sample = LossFrobenius2(cov(ex$X), ex$Sigma, type = "covariance")
+    loss_oracle = LossFrobenius2(oracle, ex$Sigma)
+    loss_finite = LossFrobenius2(cov_NL_oracle(ex$X, Sigma = ex$Sigma),
+                                 ex$Sigma)
+    
+    expect_lt(loss_oracle, loss_sample / 2)
+    expect_lt(loss_oracle, 1.2 * loss_finite)
+  }
+})
+
+
+test_that("cov_NLQuEST_oracle_LW_2015 does not shrink when Sigma = identity", {
+  set.seed(1)
+  p = 50
+  X = matrix(rnorm(100 * p), nrow = 100, ncol = p)
+  
+  oracle = cov_NLQuEST_oracle_LW_2015(X, Sigma = diag(p))
+  
+  # The sample eigenvalues lie close to the Marchenko-Pastur support, where
+  # the oracle shrinkage is equal to 1
+  expect_equal(oracle$d, rep(1, p), tolerance = 0.1)
+  
+  expect_error(cov_NLQuEST_oracle_LW_2015(X, Sigma = diag(p + 1)),
+               class = "InvalidArgumentError")
+})

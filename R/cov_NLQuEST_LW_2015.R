@@ -154,3 +154,117 @@ quest_sample_eigen <- function(X, centeredCov, n_eff)
 
   return (list(lambda = lambda, vectors = vectors))
 }
+
+
+#' Oracle nonlinear shrinkage of the covariance matrix based on the QuEST
+#' function
+#'
+#' This function computes the (infeasible) oracle nonlinear shrinkage
+#' estimator of the covariance matrix of Ledoit and Wolf (2015, Eq. (3.7)),
+#' which uses the true population eigenvalues instead of their estimates.
+#'
+#' The estimator is of the form
+#' \deqn{\mathbf{S}^{or}_n = \sum_{i=1}^p d^{or}_i
+#' \mathbf{u}_i \mathbf{u}_i^\top,}
+#' where \eqn{\mathbf{u}_1, \dots, \mathbf{u}_p} are the eigenvectors of the
+#' sample covariance matrix \eqn{\mathbf{S}_n}, associated with the sample
+#' eigenvalues \eqn{\lambda_1 \leq \dots \leq \lambda_p}, and
+#' \deqn{d^{or}_i = \left\{
+#' \begin{array}{ll}
+#' \dfrac{\lambda_i}{\left|1 - c - c \lambda_i
+#' \breve{m}_{F}(\lambda_i)\right|^2},
+#' & \text{if } \lambda_i > 0, \\
+#' \dfrac{1}{(c - 1) \breve{m}_{\underline{F}}(0)},
+#' & \text{if } \lambda_i = 0 \text{ and } c > 1,
+#' \end{array}\right.}
+#' with \eqn{c = p/n}. Here, \eqn{\breve{m}_{F}} is the Stieltjes transform
+#' (extended to the real line) of the limiting distribution \eqn{F} of the
+#' sample eigenvalues, computed from the eigenvalues of the true covariance
+#' matrix \eqn{\boldsymbol{\Sigma}} by the numerical method of Ledoit and Wolf
+#' (2017).
+#'
+#' This oracle is an asymptotic approximation of the finite-sample optimal
+#' estimator \eqn{\sum_{i=1}^p (\mathbf{u}_i^\top \boldsymbol{\Sigma}
+#' \mathbf{u}_i) \mathbf{u}_i \mathbf{u}_i^\top}, which is computed by
+#' [cov_NL_oracle()].
+#'
+#' @template param-X
+#' @param Sigma true covariance matrix.
+#'
+#' @inheritParams cov_with_centering
+#'
+#' @template returns-EstimatedCovarianceMatrix
+#' The object also contains the components \code{tau} (the eigenvalues of
+#' \code{Sigma}, in increasing order) and \code{d} (the shrunk eigenvalues
+#' \eqn{d^{or}_i}, corresponding to the sample eigenvalues in increasing
+#' order).
+#'
+#' @references
+#' Ledoit, O., & Wolf, M. (2015).
+#' Spectrum estimation: A unified framework for covariance matrix estimation
+#' and PCA in large dimensions.
+#' Journal of Multivariate Analysis, 139, 360-384.
+#' \doi{10.1016/j.jmva.2015.04.006}
+#'
+#' Ledoit, O., & Wolf, M. (2017).
+#' Numerical implementation of the QuEST function.
+#' Computational Statistics & Data Analysis, 115, 199-223.
+#' \doi{10.1016/j.csda.2017.06.004}
+#'
+#' @seealso [cov_NLQuEST_LW_2015()] for the corresponding bona fide
+#' estimator, [cov_NL_oracle()] for the finite-sample oracle estimator.
+#'
+#' @examples
+#' p = 50
+#' Sigma = diag(seq(1, 10, length.out = p))
+#' X <- MASS::mvrnorm(n = 100, mu = rep(0, p), Sigma = Sigma)
+#' estimatedCov_oracle = cov_NLQuEST_oracle_LW_2015(X, Sigma = Sigma)
+#' estimatedCov_QuEST = cov_NLQuEST_LW_2015(X)
+#'
+#' LossFrobenius2(estimatedCov_oracle, Sigma)
+#' LossFrobenius2(estimatedCov_QuEST, Sigma)
+#'
+#' @export
+cov_NLQuEST_oracle_LW_2015 <- function(X, Sigma, centeredCov = TRUE,
+                                       verbose = 0)
+{
+  call_ = match.call()
+  n = nrow(X)
+  p = ncol(X)
+  
+  if (!is.matrix(Sigma) || !all(dim(Sigma) == c(p, p))) {
+    stop(UniversalShrink_error_condition_base(
+      message = paste0("`Sigma` must be a matrix of size p * p, where p = ",
+                       p, " is the number of columns of `X`."),
+      subclass = "InvalidArgumentError",
+      argument = "Sigma"))
+  }
+  
+  c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov,
+                       verbose = verbose)
+  n_eff = p / c_n
+  
+  sample_eigen = quest_sample_eigen(X = X, centeredCov = centeredCov,
+                                    n_eff = n_eff)
+  
+  tau = sort(eigen(Sigma, symmetric = TRUE, only.values = TRUE)$values)
+  
+  d = quest_nonlinear_shrinkage(lambda = sample_eigen$lambda, t = tau,
+                                n = n_eff)
+  
+  U = sample_eigen$vectors
+  estimatedSigma = U %*% (d * t(U))
+  
+  result = new_estimated_covariance_matrix(
+    estimate = estimatedSigma,
+    n = n,
+    p = p,
+    centeredCov = centeredCov,
+    method = "Oracle nonlinear shrinkage based on the QuEST function (LW 2015)",
+    call = call_,
+    tau = tau,
+    d = d
+  )
+  
+  return (result)
+}
