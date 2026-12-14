@@ -92,8 +92,9 @@
 #' 
 #' @export
 cov_oracle_higher_order_shrinkage  <- function(
-    X, centeredCov = TRUE, m, Sigma, verbose = 0,
-    mpfr = FALSE, precBits = 2^16, warn_large_m = TRUE)
+    X, centeredCov = TRUE, m = "auto", Sigma, verbose = 0,
+    mpfr = FALSE, precBits = 2^16, warn_large_m = TRUE,
+    m_max = 5, epsilon = 0.01, criterion = "relative_loss_decrease")
 {
   call_ = match.call()
   
@@ -105,7 +106,6 @@ cov_oracle_higher_order_shrinkage  <- function(
   # Get sizes of X
   n = nrow(X)
   p = ncol(X)
-  check_large_m(warn = warn_large_m, p = p, m = m)
   c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov, verbose = verbose)
   
   # Identity matrix of size p
@@ -114,8 +114,27 @@ cov_oracle_higher_order_shrinkage  <- function(
   # Sample covariance matrix
   S <- cov_with_centering(X = X, centeredCov = centeredCov)
   
-  if (verbose > 0){
-    cat("*  m = ", m, "\n")
+  selection = NULL
+  if (identical(m, "auto")){
+    check_large_m(warn = warn_large_m, p = p, m = m_max, call = call_)
+    
+    path = compute_cov_oracle_hos_path(
+      S = S, Sigma = Sigma, m_max = m_max, verbose = verbose,
+      mpfr = mpfr, precBits = precBits)
+    m = select_m_from_path(path, criterion = criterion, m_max = m_max,
+                           epsilon = epsilon, call = call_)
+    selection = data.frame(
+      m = path$m, loss_hat = path$loss_hat, rel_gain = path$rel_gain)
+    
+    if (verbose > 0){
+      cat("*  Selected m = ", m, "\n")
+    }
+  } else {
+    check_large_m(warn = warn_large_m, p = p, m = m, call = call_)
+    
+    if (verbose > 0){
+      cat("*  m = ", m, "\n")
+    }
   }
   
   list_power_S = list()
@@ -161,10 +180,52 @@ cov_oracle_higher_order_shrinkage  <- function(
     call = call_,
     invM = estimatedM$invM,
     hm = estimatedM$hm,
-    alpha = alpha
+    alpha = alpha,
+    m = m,
+    selection = selection
   )
   
   return (result)
+}
+
+
+# Path of the oracle higher-order shrinkage estimators of the covariance
+# matrix of orders 0, ..., m_max, see `compute_hos_path()`.
+compute_cov_oracle_hos_path <- function(S, Sigma, m_max, verbose = 0,
+                                        mpfr = FALSE, precBits = 2^16)
+{
+  p = nrow(S)
+  
+  # hm[k + 1] = tr(Sigma S^k) / p, for k = 0, ..., m_max
+  hm = rep(NA_real_, m_max + 1)
+  power_Sigma_S = Sigma
+  for (k in seq_len(m_max + 1)){
+    if (k > 1){
+      power_Sigma_S = S %*% power_Sigma_S
+    }
+    hm[k] = tr(power_Sigma_S) / p
+  }
+  
+  if (m_max == 0){
+    return (compute_hos_path(hm = hm, all_tr = numeric(0), M00 = 1,
+                             L0 = hm[1]^2, loss_direction = "increasing"))
+  }
+  
+  list_power_S = list()
+  power_S = S
+  for (k in seq_len(2 * m_max)){
+    if (k > 1){
+      power_S = power_S %*% S
+    }
+    list_power_S[[k]] <- power_S
+  }
+  all_tr = compute_trace_power_matrix(list_power_S = list_power_S,
+                                      m = 2 * m_max, verbose = verbose - 1)
+  
+  return (compute_hos_path(
+    hm = hm, all_tr = all_tr / p, M00 = 1, L0 = hm[1]^2,
+    loss_direction = "increasing", verbose = verbose,
+    mpfr = mpfr, precBits = precBits))
 }
 
 
