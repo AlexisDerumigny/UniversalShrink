@@ -87,7 +87,7 @@ compute_M_t_MPR <- function(m, c_n, S_t_inverse, q1, q2, t, method_invM,
   }
   
   
-  return(list(M = M, invM = invM, hm = hm, v = v, alpha = alpha))
+  return(list(M = M, invM = invM, hm = hm, v = v, alpha = alpha, s2 = s2))
 }
 
 

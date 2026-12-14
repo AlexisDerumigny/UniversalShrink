@@ -270,7 +270,7 @@ compute_M_MoorePenrose_plarge <- function(
   
   alpha = invM %*% hm
   
-  return(list(M = M, invM = invM, hm = hm, v = v, alpha = alpha))
+  return(list(M = M, invM = invM, hm = hm, v = v, alpha = alpha, s2 = s2))
 }
 
 
@@ -446,7 +446,7 @@ compute_M_MoorePenrose_psmall <- function(
   
   alpha = invM %*% hm
   
-  return(list(M = M, invM = invM, hm = hm, alpha = alpha))
+  return(list(M = M, invM = invM, hm = hm, alpha = alpha, s2 = s2))
 }
 
 

@@ -115,3 +115,31 @@ test_that("compute_hos_path with a decreasing loss subtracts the gains", {
     expect_equal(drop(M_k %*% path$alpha[[k + 1]]), hm[1:(k + 1)])
   }
 })
+
+
+# The path of the precision estimators relies on the fact that hm(m) and M(m)
+# are the leading blocks of hm(m_max) and M(m_max).
+test_that("hm and M of the precision estimators are nested in m", {
+  set.seed(1)
+  X_plarge = matrix(rnorm(20 * 60), nrow = 20, ncol = 60)
+  X_psmall = matrix(rnorm(60 * 20), nrow = 60, ncol = 20)
+  
+  estimators = list(
+    MP_plarge = function(m) Moore_Penrose_higher_order_shrinkage(
+      X_plarge, m = m, method_invM = "solve", warn_large_m = FALSE),
+    MP_psmall = function(m) Moore_Penrose_higher_order_shrinkage(
+      X_psmall, m = m, method_invM = "solve", warn_large_m = FALSE),
+    ridge = function(m) ridge_higher_order_shrinkage(
+      X_plarge, m = m, t = 1, method_invM = "solve", warn_large_m = FALSE),
+    MPR = function(m) MPR_higher_order_shrinkage(
+      X_plarge, m = m, t = 1, method_invM = "solve", warn_large_m = FALSE)
+  )
+  
+  for (name in names(estimators)){
+    small = estimators[[name]](2)
+    large = estimators[[name]](4)
+    
+    expect_equal(small$hm, large$hm[1:3], info = name)
+    expect_equal(small$M, large$M[1:3, 1:3], info = name)
+  }
+})
