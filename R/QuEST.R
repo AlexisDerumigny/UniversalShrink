@@ -81,6 +81,18 @@ quest_uniroot <- function(f, lower, upper, tol)
 }
 
 
+#' Cumulative sums of the columns of a matrix
+#'
+#' @noRd
+quest_col_cumsum <- function(M)
+{
+  if (nrow(M) <= 1) {
+    return (M)
+  }
+  return (apply(M, 2, cumsum))
+}
+
+
 #' The function phi(u) = sum_k w_k s_k^2 / (s_k - u)^2 (CSDA Eq. 5.1)
 #'
 #' @noRd
@@ -146,8 +158,8 @@ quest_support <- function(s, w, c, p)
     diag(terms) = 0
     # psi^L_k(s_{k+1}) = sum_{j < k} w_j s_j^2 / (s_j - s_{k+1})^2
     # psi^R_k(s_k)     = sum_{j > k+1} w_j s_j^2 / (s_j - s_k)^2
-    cum_lower = apply(terms, 2, cumsum)
-    cum_upper = apply(terms[K:1, , drop = FALSE], 2, cumsum)[K:1, , drop = FALSE]
+    cum_lower = quest_col_cumsum(terms)
+    cum_upper = quest_col_cumsum(terms[K:1, , drop = FALSE])[K:1, , drop = FALSE]
     psi_L = ifelse(k >= 2, cum_lower[cbind(pmax(k - 1, 1), k + 1)], 0)
     psi_R = ifelse(k + 2 <= K, cum_upper[cbind(pmin(k + 2, K), k)], 0)
 
@@ -440,8 +452,8 @@ quest_quantile_primitive <- function(F_knots, x_knots, alpha,
   grad_x[cbind(1:n_seg, 1:n_seg)] = dF / 2
   grad_x[cbind(1:n_seg, 2:n_knots)] = dF / 2
   
-  cum_grad_F = rbind(0, apply(grad_F, 2, cumsum))
-  cum_grad_x = rbind(0, apply(grad_x, 2, cumsum))
+  cum_grad_F = rbind(0, quest_col_cumsum(grad_F))
+  cum_grad_x = rbind(0, quest_col_cumsum(grad_x))
   
   dX_dF = cum_grad_F[segment, , drop = FALSE]
   dX_dx = cum_grad_x[segment, , drop = FALSE]
@@ -494,6 +506,96 @@ quest_quantiles <- function(F_knots, x_knots, p, n_zero, derivatives = FALSE)
                        primitive$dX_dx[-n_kappa, , drop = FALSE]))
   
   return (list(q = q, dq_dF = dq_dF, dq_dx = dq_dx))
+}
+
+
+# Jacobian ------------------------------------------------------------------------
+
+#' Analytical Jacobian of the QuEST function
+#'
+#' Computes the derivatives of the outputs of each step of the QuEST function
+#' with respect to the population eigenvalues t_1, ..., t_p, following
+#' Ledoit and Wolf (2017): Eq. (5.6) for the support endpoints, Eq. (6.2) for
+#' the grid, Eqs. (7.4)-(7.5) for the solution of the fundamental equation,
+#' Eqs. (8.3)-(8.6) for the density, Eqs. (9.5)-(9.6) for the c.d.f. and
+#' Eqs. (10.4)-(10.6) for the quantiles.
+#'
+#' The arguments are the intermediate results computed by `QuEST`.
+#'
+#' @return the p x p matrix of the derivatives d q_i / d t_k.
+#'
+#' @noRd
+quest_jacobian <- function(t, c, support, grid, y, density, cdf, quantiles,
+                           F_start, F_end)
+{
+  tt = t
+  p = length(tt)
+  xi = grid$xi
+  G = length(xi)
+  is_endpoint = grid$weight %in% c(0, 1)
+
+  # Step 1: endpoints of the support (Eq. (5.6)).
+  # Rows: u_lower[1], u_upper[1], u_lower[2], u_upper[2], ...
+  u_end = as.vector(rbind(support$u_lower, support$u_upper))
+  t_minus_u = outer(u_end, tt, FUN = function(u, tt) tt - u)
+  numerator = outer(u_end, tt, FUN = function(u, tt) tt * u) / t_minus_u^3
+  denominator = as.vector((1 / t_minus_u^3) %*% tt^2)
+  dU = numerator / denominator
+
+  # Step 2: grid (Eq. (6.2))
+  dXi = (1 - grid$weight) * dU[2 * grid$interval - 1, , drop = FALSE] +
+    grid$weight * dU[2 * grid$interval, , drop = FALSE]
+
+  # Step 3: solution of the fundamental equation (Eqs. (7.4)-(7.5))
+  t_mat = matrix(tt, nrow = G, ncol = p, byrow = TRUE)
+  t_minus_xi = t_mat - xi
+  D = t_minus_xi^2 + y^2
+  dGamma_dt = (2 * t_mat / D - 2 * t_mat^2 * t_minus_xi / D^2) / p
+  dGamma_dxi = rowSums(2 * t_mat^2 * t_minus_xi / D^2) / p
+  dGamma_dy = - rowSums(2 * t_mat^2 * y / D^2) / p
+  dY = - (dGamma_dt + dGamma_dxi * dXi) / dGamma_dy
+  dY[is_endpoint, ] = 0
+
+  # Step 4: density (Eqs. (8.3)-(8.6))
+  z = complex(real = xi, imaginary = y)
+  t_minus_z = t_mat - z
+  m_LH = rowSums(t_mat / t_minus_z) / p
+  dm_dz = rowSums(t_mat / t_minus_z^2) / p
+  dm_dt = (- z / t_minus_z^2) / p
+  dZ = dXi + 1i * dY
+  dm = dm_dt + dm_dz * dZ
+  dX = Re(dZ * (1 - c * m_LH) - c * z * dm)
+  df = Im(dZ / z^2) / (c * pi)
+
+  # Step 5: c.d.f. (Eqs. (9.5)-(9.6))
+  dF = matrix(0, nrow = G, ncol = p)
+  for (i in seq_along(F_start)) {
+    idx = which(grid$interval == i)
+    E = length(idx)
+    x_i = density$x[idx]
+    f_i = density$f[idx]
+    dX_i = dX[idx, , drop = FALSE]
+    df_i = df[idx, , drop = FALSE]
+
+    increments = (dX_i[-1, , drop = FALSE] - dX_i[-E, , drop = FALSE]) *
+      (f_i[-1] + f_i[-E]) / 2 +
+      (x_i[-1] - x_i[-E]) *
+      (df_i[-1, , drop = FALSE] + df_i[-E, , drop = FALSE]) / 2
+    dF_tilde = rbind(0, quest_col_cumsum(increments))
+
+    F_tilde = cdf$F_tilde[idx]
+    mass_tilde = F_tilde[E] - F_start[i]
+    mass = F_end[i] - F_start[i]
+
+    dF[idx, ] = mass * (dF_tilde / mass_tilde -
+                          outer(F_tilde - F_start[i], dF_tilde[E, ]) /
+                          mass_tilde^2)
+  }
+
+  # Step 6: quantiles (Eqs. (10.4)-(10.6))
+  J = quantiles$dq_dF %*% dF + quantiles$dq_dx %*% dX
+
+  return (J)
 }
 
 

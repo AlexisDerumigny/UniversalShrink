@@ -182,3 +182,45 @@ test_that("QuEST checks its arguments", {
   expect_error(QuEST(t = c(1, NA), n = 10), class = "InvalidArgumentError")
   expect_error(QuEST(t = c(1, 2), n = 0), class = "InvalidArgumentError")
 })
+
+
+# Jacobian of the QuEST function by central finite differences
+jacobian_QuEST_finite_differences <- function(t, n, h = 1e-6)
+{
+  sapply(seq_along(t), function(k) {
+    t_plus = t_minus = t
+    t_plus[k] = t[k] + h
+    t_minus[k] = t[k] - h
+    (QuEST(t_plus, n)$q - QuEST(t_minus, n)$q) / (2 * h)
+  })
+}
+
+
+test_that("the Jacobian of QuEST agrees with finite differences", {
+  set.seed(1)
+  configurations = list(
+    list(t = runif(25, 1, 10), n = 50),                  # p < n
+    list(t = runif(25, 1, 10), n = 15),                  # p > n
+    list(t = c(rep(1, 8), rep(5, 8), 20 + 1:9), n = 3000), # separation
+    list(t = rep(c(1, 2), each = 12), n = 40)            # ties
+  )
+  
+  for (config in configurations) {
+    result = QuEST(config$t, config$n, jacobian = TRUE)
+    J_fd = jacobian_QuEST_finite_differences(config$t, config$n)
+    
+    expect_equal(dim(result$jacobian), c(length(config$t), length(config$t)))
+    expect_equal(result$jacobian, J_fd, tolerance = 1e-5)
+  }
+})
+
+
+test_that("the Jacobian of QuEST satisfies Euler's identity", {
+  # QuEST is homogeneous of degree 1, so that J %*% t = q
+  set.seed(2)
+  t = runif(40, 1, 5)
+  result = QuEST(t, n = 60, jacobian = TRUE)
+  
+  expect_equal(as.vector(result$jacobian %*% t), result$q, tolerance = 1e-8)
+  expect_null(QuEST(t, n = 60)$jacobian)
+})
