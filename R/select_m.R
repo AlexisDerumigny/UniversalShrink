@@ -1,38 +1,122 @@
 # Data-driven selection of the order m of the higher-order shrinkage
-# estimator of the covariance matrix.
+# estimators (covariance and precision matrices).
 #
-# The estimated loss L_hat(m) is nondecreasing in m, and satisfies the recursion
-#   L_hat(m) = L_hat(m - 1) + psi_hat(m - 1)^2 * xi_m,   L_hat(0) = q_1^2,
+# The estimated loss L_hat(m) is monotone in m, and satisfies the recursion
+#   L_hat(m) = L_hat(m - 1) +- psi_hat(m - 1)^2 * xi_m,
 # where xi_m = |M_n(m)| / |M_n(m-1)| and
-#   psi_hat(m - 1) = (f_hat_m - m_tilde(m - 1)' alpha_hat(m - 1)) / xi_m.
+#   psi_hat(m - 1) = (hm_m - m_tilde(m - 1)' alpha_hat(m - 1)) / xi_m.
+# (+ for covariance matrices, where the loss is increasing in m, and - for
+# precision matrices, where it is decreasing.)
 # All the estimators of order 0, ..., m_max can therefore be obtained in one
-# pass, which is implemented in `compute_cov_hos_path()`.
+# pass, which is implemented in `compute_hos_path()`. The adapters
+# `compute_cov_hos_path()` (and the ones for precision matrices) compute the
+# ingredients specific to each estimator.
 
 
 #' Path of the higher-order shrinkage estimators of orders 0, ..., m_max
 #' 
-#' Computes, in one pass, the coefficients of the estimators of all orders
+#' Generic recursion, shared by the covariance and the precision estimators.
+#' It computes, in one pass, the coefficients of the estimators of all orders
 #' from 0 to `m_max` using the recursion of the paper, together with the
 #' estimated loss and its relative gain at each order.
 #' 
-#' @param S sample covariance matrix.
-#' @param m_max maximum order. Non-negative integer.
-#' @inheritParams compute_M_covariance
+#' The matrix `M(k)` is the Hankel matrix with entries `M[i, j] = h[i + j - 1]`
+#' where `h = c(M00, all_tr)`, for `i, j = 1, ..., k + 1`.
+#' 
+#' @param hm vector of size `m_max + 1` containing `hat m(m_max)`.
+#' Its first `k + 1` entries are `hat m(k)`.
+#' @param all_tr the entries of the Hankel matrix after the first one,
+#' a vector of size at least `2 * m_max`.
+#' @param M00 first entry of the Hankel matrix, i.e. `M(0)`.
+#' @param L0 estimated loss of order 0.
+#' @param loss_direction `"increasing"` (covariance case, where the loss
+#' measures the quality of the approximation) or `"decreasing"` (precision
+#' case, where the loss is the distance to the target).
+#' @inheritParams compute_M_inverse
 #' 
 #' @returns a list with components
 #' \itemize{
-#'   \item `m`: the orders `0:m_max` (possibly truncated, see `m_max_valid`).
-#'   \item `alpha`: a list of length `m_max + 1`. Its `k + 1`-th element is
+#'   \item `m`: the orders `0:m_max_valid`.
+#'   \item `alpha`: a list. Its `k + 1`-th element is
 #'   the vector of coefficients `alpha_hat(k)` (of size `k + 1`).
-#'   \item `xi`, `psi`: vectors of size `m_max + 1` (`NA` for order 0).
+#'   \item `xi`, `psi`: vectors (`NA` for order 0).
+#'   \item `gain`: `psi^2 * xi`, i.e. the absolute change of the loss between
+#'   order `k - 1` and `k` (`NA` for order 0).
 #'   \item `loss_hat`: estimated loss for each order.
-#'   \item `rel_gain`: relative gain 
-#'   `(loss_hat(k) - loss_hat(k - 1)) / loss_hat(k - 1)` (`NA` for order 0).
+#'   \item `rel_gain`: relative change of the loss 
+#'   `gain(k) / loss_hat(k - 1)` (`NA` for order 0).
 #'   \item `m_max_valid`: largest order for which the recursion was
 #'   numerically valid (i.e. `xi_k` finite and positive). Equal to `m_max`
 #'   unless a numerical problem occurred.
 #' }
 #' All components are truncated at `m_max_valid`.
+#' 
+#' @noRd
+compute_hos_path <- function(hm, all_tr, M00, L0,
+                             loss_direction = c("increasing", "decreasing"),
+                             verbose = 0, mpfr = FALSE, precBits = 2^16)
+{
+  loss_direction = match.arg(loss_direction)
+  loss_sign = if (loss_direction == "increasing") 1 else -1
+  
+  m_max = length(hm) - 1L
+  alpha0 = hm[1] / M00
+  
+  if (m_max == 0){
+    return (list(m = 0L, alpha = list(alpha0), xi = NA_real_, psi = NA_real_,
+                 gain = NA_real_, loss_hat = L0, rel_gain = NA_real_,
+                 m_max_valid = 0L))
+  }
+  
+  recursion = compute_M_inverse(
+    m = m_max, all_tr0 = 1 / M00, all_tr = all_tr, verbose = verbose,
+    mpfr = mpfr, precBits = precBits, return_path = TRUE)
+  
+  xi = c(NA_real_, recursion$xi)
+  psi = rep(NA_real_, m_max + 1)
+  gain = rep(NA_real_, m_max + 1)
+  alpha = vector("list", m_max + 1)
+  loss_hat = rep(NA_real_, m_max + 1)
+  rel_gain = rep(NA_real_, m_max + 1)
+  
+  alpha[[1]] = alpha0
+  loss_hat[1] = L0
+  m_max_valid = m_max
+  
+  for (k in seq_len(m_max)){
+    xi_k = xi[k + 1]
+    if (!is.finite(xi_k) || xi_k <= 0){
+      m_max_valid = k - 1L
+      break
+    }
+    
+    m_tilde = all_tr[k:(2 * k - 1)]
+    psi_k = (hm[k + 1] - sum(m_tilde * alpha[[k]])) / xi_k
+    
+    psi[k + 1] = psi_k
+    alpha[[k + 1]] = c(alpha[[k]] - psi_k * recursion$corr[[k]], psi_k)
+    gain[k + 1] = psi_k^2 * xi_k
+    loss_hat[k + 1] = loss_hat[k] + loss_sign * gain[k + 1]
+    rel_gain[k + 1] = gain[k + 1] / loss_hat[k]
+  }
+  
+  keep = seq_len(m_max_valid + 1)
+  return (list(m = keep - 1L,
+               alpha = alpha[keep], xi = xi[keep], psi = psi[keep],
+               gain = gain[keep], loss_hat = loss_hat[keep],
+               rel_gain = rel_gain[keep],
+               m_max_valid = as.integer(m_max_valid)))
+}
+
+
+#' Path of the higher-order shrinkage estimators of the covariance matrix
+#' 
+#' Computes the traces of the powers of `S` and the estimators of `f_j`,
+#' and then calls `compute_hos_path()`.
+#' 
+#' @param S sample covariance matrix.
+#' @param m_max maximum order. Non-negative integer.
+#' @inheritParams compute_M_covariance
 #' 
 #' @noRd
 compute_cov_hos_path <- function(S, c_n, m_max, verbose = 0,
@@ -42,8 +126,8 @@ compute_cov_hos_path <- function(S, c_n, m_max, verbose = 0,
   q1 = tr(S) / p
   
   if (m_max == 0){
-    return (list(m = 0L, alpha = list(q1), xi = NA_real_, psi = NA_real_,
-                 loss_hat = q1^2, rel_gain = NA_real_, m_max_valid = 0L))
+    return (compute_hos_path(hm = q1, all_tr = numeric(0), M00 = 1, L0 = q1^2,
+                             loss_direction = "increasing"))
   }
   
   list_power_S = list()
@@ -64,42 +148,10 @@ compute_cov_hos_path <- function(S, c_n, m_max, verbose = 0,
   f = compute_HigherOrderCov_hat_f(u = u, m = m_max, p = p,
                                    verbose = verbose - 1, all_tr = all_tr)
   
-  recursion = compute_M_inverse(
-    m = m_max, all_tr0 = 1, all_tr = all_tr / p, verbose = verbose,
-    mpfr = mpfr, precBits = precBits, return_path = TRUE)
-  
-  xi = c(NA_real_, recursion$xi)
-  psi = rep(NA_real_, m_max + 1)
-  alpha = vector("list", m_max + 1)
-  loss_hat = rep(NA_real_, m_max + 1)
-  rel_gain = rep(NA_real_, m_max + 1)
-  
-  alpha[[1]] = q1
-  loss_hat[1] = q1^2
-  m_max_valid = m_max
-  
-  for (k in seq_len(m_max)){
-    xi_k = xi[k + 1]
-    if (!is.finite(xi_k) || xi_k <= 0){
-      m_max_valid = k - 1L
-      break
-    }
-    
-    m_tilde = all_tr[k:(2 * k - 1)] / p
-    psi_k = (f[k] - sum(m_tilde * alpha[[k]])) / xi_k
-    
-    psi[k + 1] = psi_k
-    alpha[[k + 1]] = c(alpha[[k]] - psi_k * recursion$corr[[k]], psi_k)
-    gain = psi_k^2 * xi_k
-    loss_hat[k + 1] = loss_hat[k] + gain
-    rel_gain[k + 1] = gain / loss_hat[k]
-  }
-  
-  keep = seq_len(m_max_valid + 1)
-  return (list(m = seq_len(m_max_valid + 1) - 1L,
-               alpha = alpha[keep], xi = xi[keep], psi = psi[keep],
-               loss_hat = loss_hat[keep], rel_gain = rel_gain[keep],
-               m_max_valid = as.integer(m_max_valid)))
+  return (compute_hos_path(
+    hm = c(q1, f), all_tr = all_tr / p, M00 = 1, L0 = q1^2,
+    loss_direction = "increasing", verbose = verbose,
+    mpfr = mpfr, precBits = precBits))
 }
 
 

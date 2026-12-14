@@ -94,3 +94,24 @@ test_that("select_m_from_path warns when the path was truncated", {
                        m_max = 6L),
     class = "NumericalInstability_Warning")
 })
+
+
+test_that("compute_hos_path with a decreasing loss subtracts the gains", {
+  all_tr = c(2.1, 5.3, 14.2, 41.9, 130.5, 420.2) / 3
+  hm = c(1.1, 0.9, 0.7)
+  
+  path = compute_hos_path(hm = hm, all_tr = all_tr, M00 = 1.5, L0 = 2,
+                          loss_direction = "decreasing")
+  
+  expect_equal(path$m, 0:2)
+  expect_equal(path$alpha[[1]], hm[1] / 1.5)
+  expect_equal(path$loss_hat[-1], 2 - cumsum(path$gain[-1]))
+  expect_equal(path$rel_gain[-1], path$gain[-1] / path$loss_hat[-3])
+  
+  # The coefficients solve the normal equations M(k) alpha = hm(k)
+  h = c(1.5, all_tr)
+  for (k in 0:2){
+    M_k = outer(0:k, 0:k, function(i, j) h[i + j + 1])
+    expect_equal(drop(M_k %*% path$alpha[[k + 1]]), hm[1:(k + 1)])
+  }
+})
