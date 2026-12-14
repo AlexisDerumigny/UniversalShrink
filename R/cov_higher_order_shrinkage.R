@@ -98,8 +98,9 @@
 #' 
 #' @export
 cov_higher_order_shrinkage <- function(
-    X, centeredCov = TRUE, m, verbose = 0,
-    mpfr = FALSE, precBits = 2^16, warn_large_m = TRUE)
+    X, centeredCov = TRUE, m = "auto", verbose = 0,
+    mpfr = FALSE, precBits = 2^16, warn_large_m = TRUE,
+    m_max = 5, epsilon = 0.01, criterion = "relative_loss_decrease")
 {
   call_ = match.call()
   
@@ -111,7 +112,6 @@ cov_higher_order_shrinkage <- function(
   # Get sizes of X
   n = nrow(X)
   p = ncol(X)
-  check_large_m(warn = warn_large_m, p = p, m = m)
   c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov, verbose = verbose)
   
   # Identity matrix of size p
@@ -120,8 +120,33 @@ cov_higher_order_shrinkage <- function(
   # Sample covariance matrix
   S <- cov_with_centering(X = X, centeredCov = centeredCov)
   
-  if (verbose > 0){
-    cat("*  m = ", m, "\n")
+  selection = NULL
+  
+  if (identical(m, "auto")){
+    check_large_m(warn = warn_large_m, p = p, m = m_max)
+    
+    path = compute_cov_hos_path(S = S, c_n = c_n, m_max = m_max,
+                                verbose = verbose, mpfr = mpfr,
+                                precBits = precBits)
+    m = select_m_from_path(path, criterion = criterion, m_max = m_max,
+                           epsilon = epsilon, call = call_)
+    alpha = path$alpha[[m + 1]]
+    
+    selection = data.frame(
+      m = path$m, loss_hat = path$loss_hat, rel_gain = path$rel_gain)
+    estimatedM = list()
+    
+    if (verbose > 0){
+      cat("*  Selected m = ", m, "\n")
+    }
+    
+  } else {
+    check_large_m(warn = warn_large_m, p = p, m = m)
+    
+    if (verbose > 0){
+      cat("*  m = ", m, "\n")
+    }
+    estimatedM = NULL
   }
   
   list_power_S = list()
@@ -136,20 +161,20 @@ cov_higher_order_shrinkage <- function(
     list_power_S[[k]] <- power_S
   }
   
-  estimatedM = compute_M_covariance(
-    m = m, c_n = c_n, p = p, S = S, verbose = verbose,
-    list_power_S = list_power_S, mpfr = mpfr, precBits = precBits)
+  if (is.null(estimatedM)){
+    estimatedM = compute_M_covariance(
+      m = m, c_n = c_n, p = p, S = S, verbose = verbose,
+      list_power_S = list_power_S, mpfr = mpfr, precBits = precBits)
+    
+    alpha = estimatedM$invM %*% estimatedM$hm
+  }
   
-  # TODO: compute all estimators for smaller m here using submatrices of this matrix
-  
-  alpha = estimatedM$invM %*% estimatedM$hm
   if (verbose > 0){
     cat("Optimal alpha: \n")
     print(alpha)
   }
   
   estimated_covariance_matrix = alpha[1] * Ip
-  power_S = Ip
   
   # Here the case m = 0 is handled since seq_len(0)=numeric(0)
   # and therefore skips the loop.
@@ -167,7 +192,9 @@ cov_higher_order_shrinkage <- function(
     call = call_,
     invM = estimatedM$invM,
     hm = estimatedM$hm,
-    alpha = alpha
+    alpha = alpha,
+    m = m,
+    selection = selection
   )
   
   return (result)
