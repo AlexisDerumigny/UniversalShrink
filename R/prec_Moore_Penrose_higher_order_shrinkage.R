@@ -503,6 +503,80 @@ compute_M_MoorePenrose_psmall <- function(
 #' 
 #' @references
 #' Nestor Parolya & Taras Bodnar (2025).
+# Quantities that do not depend on m, for the Moore-Penrose higher-order
+# shrinkage estimator.
+prepare_MoorePenrose <- function(X, centeredCov, verbose = 0)
+{
+  n = nrow(X)
+  p = ncol(X)
+  
+  c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov,
+                       verbose = verbose)
+  
+  # Sample covariance matrix
+  S <- cov_with_centering(X = X, centeredCov = centeredCov)
+  
+  # Moore-Penrose inverse of the sample covariance matrix
+  iS_MP <- Moore_Penrose(X = X, centeredCov = centeredCov)
+  iS_MP_ <- as.matrix(iS_MP)
+  
+  D_MP <- diag(eigen(iS_MP_, symmetric = TRUE, only.values = TRUE)$values)
+  q1 <- tr(S) / p
+  q2 <- tr(S %*% S) / p - c_n * q1^2
+  
+  return (list(n = n, p = p, c_n = c_n, centeredCov = centeredCov, S = S,
+               iS_MP = iS_MP, iS_MP_ = iS_MP_, D_MP = D_MP, q1 = q1, q2 = q2))
+}
+
+
+# Computation of M, hm and alpha (and of the Hankel entries s2) for the
+# Moore-Penrose higher-order shrinkage estimator of order m.
+# This dispatches between the cases p < n_adjusted and p > n_adjusted.
+compute_M_MoorePenrose <- function(m, prep, method_invM, verbose,
+                                   mpfr, precBits)
+{
+  n = prep$n
+  p = prep$p
+  c_n = prep$c_n
+  q1 = prep$q1
+  q2 = prep$q2
+  
+  if (p < prep$iS_MP$n_adjusted){
+    estimatedM = compute_M_MoorePenrose_psmall(
+      m = m, n = n, p = p, c_n = c_n, q1 = q1, q2 = q2,
+      centeredCov = prep$centeredCov, D_MP = prep$D_MP,
+      method_invM = method_invM, verbose = verbose, mpfr = mpfr,
+      precBits = precBits)
+    
+  } else if (p > prep$iS_MP$n_adjusted){
+    iS_MP_ = prep$iS_MP_
+    
+    # trS1 <- tr(iS_MP_) / p
+    trS2 <- tr(iS_MP_ %*% iS_MP_) / p
+    trS3 <- tr(iS_MP_ %*% iS_MP_ %*% iS_MP_) / p
+    
+    hv0 <- estimator_vhat_t0(c_n = c_n, p = p, D_MP = prep$D_MP)
+    ihv0 <- 1 / hv0
+    
+    h2 <- 1 / (trS2 * c_n)
+    h3 <- trS3 / (trS2^3 * c_n^2)
+    
+    estimatedM = compute_M_MoorePenrose_plarge(
+      m = m, n = n, p = p, c_n = c_n, ihv0 = ihv0,
+      q1 = q1, q2 = q2, h2 = h2, h3 = h3, hv0 = hv0,
+      centeredCov = prep$centeredCov, D_MP = prep$D_MP,
+      method_invM = method_invM, verbose = verbose, mpfr = mpfr,
+      precBits = precBits)
+  } else {
+    stop(error_undefined_moore_penrose(
+      p = p, n = n, centeredCov = prep$centeredCov,
+      estimatorName = "Moore_Penrose_higher_order_shrinkage") )
+  }
+  
+  return (estimatedM)
+}
+
+
 #' Higher-order nonlinear shrinkage estimator of large-dimensional precision
 #' matrix.
 #' Theory of Probability and Mathematical Statistics, 113, 23-38.
@@ -602,54 +676,14 @@ Moore_Penrose_higher_order_shrinkage <- function(
     ) ) 
   }
   
-  c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov,
-                       verbose = verbose)
-  
-  # Sample covariance matrix
-  S <- cov_with_centering(X = X, centeredCov = centeredCov)
-  
-  # Identity matrix of size p
+  prep = prepare_MoorePenrose(X = X, centeredCov = centeredCov,
+                              verbose = verbose)
   Ip = diag(nrow = p)
+  iS_MP_ = prep$iS_MP_
   
-  # Moore-Penrose inverse of the sample covariance matrix
-  iS_MP <- Moore_Penrose(X = X, centeredCov = centeredCov)
-  iS_MP_ <- as.matrix(iS_MP)
-  
-  D_MP <- diag(eigen(iS_MP_, symmetric = TRUE, only.values = TRUE)$values)
-  q1 <- tr(S) / p
-  q2 <- tr(S %*% S) / p - c_n * q1^2
-  
-  if (p < iS_MP$n_adjusted){
-    estimatedM = compute_M_MoorePenrose_psmall(
-      m = m, n = n, p = p, c_n = c_n, q1 = q1, q2 = q2,
-      centeredCov = centeredCov, D_MP = D_MP, method_invM = method_invM,
-      verbose = verbose, mpfr = mpfr, precBits = precBits)
-    
-  } else if (p > iS_MP$n_adjusted){
-    
-    # trS1 <- tr(iS_MP_) / p
-    trS2 <- tr(iS_MP_ %*% iS_MP_) / p
-    trS3 <- tr(iS_MP_ %*% iS_MP_ %*% iS_MP_) / p
-    
-    hv0 <- estimator_vhat_t0(c_n = c_n, p = p, D_MP = D_MP)
-    ihv0 <- 1 / hv0
-    ihv0_2 <- ihv0^2
-    ihv0_3 <- ihv0^3
-    
-    h2 <- 1 / (trS2 * c_n)
-    h3 <- trS3 / (trS2^3 * c_n^2)
-    
-    
-    estimatedM = compute_M_MoorePenrose_plarge(
-      m = m, n = n, p = p, c_n = c_n, ihv0 = ihv0,
-      q1 = q1, q2 = q2, h2 = h2, h3 = h3, hv0 = hv0,
-      centeredCov = centeredCov, D_MP = D_MP, method_invM = method_invM,
-      verbose = verbose, mpfr = mpfr, precBits = precBits)
-  } else {
-    stop(error_undefined_moore_penrose(
-      p = p, n = n, centeredCov = centeredCov,
-      estimatorName = "Moore_Penrose_higher_order_shrinkage") )
-  }
+  estimatedM = compute_M_MoorePenrose(
+    m = m, prep = prep, method_invM = method_invM,
+    verbose = verbose, mpfr = mpfr, precBits = precBits)
   
   
   alpha = estimatedM$alpha
