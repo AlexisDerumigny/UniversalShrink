@@ -321,37 +321,6 @@ test_that("quest_nonlinear_shrinkage does not shrink when Sigma = identity", {
 })
 
 
-test_that("quest_squared_dot_product agrees with Eqs. (8) and (27) of LW 2021", {
-  t = rep(c(1, 3, 10), times = c(20, 15, 15))
-  
-  for (n in c(100, 30)) {
-    c = 50 / n
-    result = QuEST(t, n = n)
-    lambda = result$q
-    theta = quest_squared_dot_product(lambda, t = t, n = n)
-    
-    expect_equal(dim(theta), c(50, 50))
-    expect_true(all(theta > 0))
-    
-    # Eq. (8), with m_F computed from m_{\underline F} = -1 / u
-    positive = lambda > 0
-    m_lower = - 1 / quest_u_at(lambda[positive], t = t, n = n)
-    m_F = (1 - c) / (c * lambda[positive]) + m_lower / c
-    theta_8 = c * outer(lambda[positive], t) /
-      Mod(outer(1 - c - c * lambda[positive] * m_F, t) - lambda[positive])^2
-    expect_equal(theta[positive, ], theta_8, tolerance = 1e-10)
-    
-    # Inside the support, theta is a density with respect to H: its rows
-    # average to 1. This is also true in the null space, by Eq. (25).
-    expect_equal(rowMeans(theta), rep(1, 50), tolerance = 1e-6)
-    
-    if (n < 50) {
-      # Eq. (27)
-      m0 = 1 / mean(50 / n * t / (1 + t * (- 1 / quest_u0(t, n))))
-      expect_equal(theta[1, ], 1 / ((1 - 1 / c) * (1 + m0 * t)),
-                   tolerance = 1e-10)
-
-
 # Exact c.d.f. of the Marchenko-Pastur distribution, computed after the change
 # of variable x = a + (b - a) sin^2(phi), which makes the integrand smooth
 cdf_MP <- function(x, c)
@@ -409,34 +378,6 @@ test_that("quest_curve gives the exact mass of each interval of the support", {
                           F_start = F_start[i], derivatives = FALSE)
       expect_equal(curve$F, c(F_start[i], F_end[i]), tolerance = 1e-12)
     }
-  }
-})
-
-
-test_that("quest_shrinkage_LW2021 does not shrink when Sigma = identity", {
-  for (c in c(0.5, 2)) {
-    x = seq((1 - sqrt(c))^2, (1 + sqrt(c))^2, length.out = 30)
-    if (c > 1) { x = c(0, x) }
-    phi = quest_shrinkage_LW2021(x, t = rep(1, 100), n = 100 / c,
-                                 type = "invQuad")
-    expect_equal(phi, rep(1, length(x)))
-  }
-})
-
-
-test_that("quest_shrinkage_LW2021(type = 'invQuad') is between the Frobenius shrinkage and the largest eigenvalue", {
-  # By the Cauchy-Schwarz inequality, u' Sigma^2 u / u' Sigma u >= u' Sigma u
-  # (Proposition 1 of Ledoit and Wolf (2021)), and the same holds for the
-  # estimated versions.
-  t = seq(1, 10, length.out = 60)
-  for (n in c(120, 40)) {
-    lambda = QuEST(t, n = n)$q
-    phi = quest_shrinkage_LW2021(lambda, t = t, n = n, type = "invQuad")
-    d_frobenius = quest_nonlinear_shrinkage(lambda, t = t, n = n)
-    
-    expect_true(all(phi >= d_frobenius * (1 - 1e-6)))
-    expect_true(all(phi <= max(t)))
-    expect_true(all(diff(phi[lambda > 0]) > 0))
   }
 })
 
@@ -610,4 +551,66 @@ test_that("the Jacobian of QuEST(method = 'exact') satisfies Euler's identity", 
     }
   }
   expect_null(QuEST(t, n = 60, method = "exact")$jacobian)
+})
+
+
+test_that("quest_squared_dot_product agrees with Eqs. (8) and (27) of LW 2021", {
+  t = rep(c(1, 3, 10), times = c(20, 15, 15))
+  
+  for (n in c(100, 30)) {
+    c = 50 / n
+    result = QuEST(t, n = n)
+    lambda = result$q
+    theta = quest_squared_dot_product(lambda, t = t, n = n)
+    
+    expect_equal(dim(theta), c(50, 50))
+    expect_true(all(theta > 0))
+    
+    # Eq. (8), with m_F computed from m_{\underline F} = -1 / u
+    positive = lambda > 0
+    m_lower = - 1 / quest_u_at(lambda[positive], t = t, n = n)
+    m_F = (1 - c) / (c * lambda[positive]) + m_lower / c
+    theta_8 = c * outer(lambda[positive], t) /
+      Mod(outer(1 - c - c * lambda[positive] * m_F, t) - lambda[positive])^2
+    expect_equal(theta[positive, ], theta_8, tolerance = 1e-10)
+    
+    # Inside the support, theta is a density with respect to H: its rows
+    # average to 1. This is also true in the null space, by Eq. (25).
+    expect_equal(rowMeans(theta), rep(1, 50), tolerance = 1e-6)
+    
+    if (n < 50) {
+      # Eq. (27)
+      m0 = 1 / mean(50 / n * t / (1 + t * (- 1 / quest_u0(t, n))))
+      expect_equal(theta[1, ], 1 / ((1 - 1 / c) * (1 + m0 * t)),
+                   tolerance = 1e-10)
+    }
+  }
+})
+
+
+test_that("quest_shrinkage_LW2021 does not shrink when Sigma = identity", {
+  for (c in c(0.5, 2)) {
+    x = seq((1 - sqrt(c))^2, (1 + sqrt(c))^2, length.out = 30)
+    if (c > 1) { x = c(0, x) }
+    phi = quest_shrinkage_LW2021(x, t = rep(1, 100), n = 100 / c,
+                                 type = "invQuad")
+    expect_equal(phi, rep(1, length(x)))
+  }
+})
+
+
+test_that("quest_shrinkage_LW2021(type = 'invQuad') is between the Frobenius shrinkage and the largest eigenvalue", {
+  # By the Cauchy-Schwarz inequality, u' Sigma^2 u / u' Sigma u >= u' Sigma u
+  # (Proposition 1 of Ledoit and Wolf (2021)), and the same holds for the
+  # estimated versions.
+  t = seq(1, 10, length.out = 60)
+  for (n in c(120, 40)) {
+    lambda = QuEST(t, n = n)$q
+    phi = quest_shrinkage_LW2021(lambda, t = t, n = n, type = "invQuad")
+    d_frobenius = quest_nonlinear_shrinkage(lambda, t = t, n = n)
+    
+    expect_true(all(phi >= d_frobenius * (1 - 1e-6)))
+    expect_true(all(phi <= max(t)))
+    expect_true(all(diff(phi[lambda > 0]) > 0))
+  }
 })
