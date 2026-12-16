@@ -319,3 +319,87 @@ test_that("quest_nonlinear_shrinkage does not shrink when Sigma = identity", {
     }
   }
 })
+
+
+# Exact c.d.f. of the Marchenko-Pastur distribution, computed after the change
+# of variable x = a + (b - a) sin^2(phi), which makes the integrand smooth
+cdf_MP <- function(x, c)
+{
+  a = (1 - sqrt(c))^2
+  b = (1 + sqrt(c))^2
+  sapply(x, function(x) {
+    phi = asin(sqrt(min(1, max(0, (x - a) / (b - a)))))
+    integrand = function(phi) {
+      density_MP(a + (b - a) * sin(phi)^2, c) * (b - a) * sin(2 * phi)
+    }
+    max(0, 1 - 1 / c) + stats::integrate(integrand, 0, phi,
+                                         rel.tol = 1e-12)$value
+  })
+}
+
+
+test_that("quest_curve gives the exact Marchenko-Pastur c.d.f.", {
+  g = quest_group_eigenvalues(rep(1, 100))
+  theta = c(0, 0.1, 0.5, 1, 1.5, pi / 2)
+  
+  for (c in c(0.5, 2)) {
+    support = quest_support(g$s, g$w, c = c, p = 100)
+    curve = quest_curve(theta, support$u_lower, support$u_upper,
+                        s = g$s, w = g$w, w0 = 0, c = c,
+                        F_start = max(0, 1 - 1 / c))
+    
+    expect_equal(curve$xi[c(1, 6)], (1 + c(-1, 1) * sqrt(c))^2,
+                 tolerance = 1e-12)
+    expect_equal(curve$F, cdf_MP(curve$xi, c), tolerance = 1e-10)
+    expect_equal(curve$f[2:5], density_MP(curve$xi[2:5], c), tolerance = 1e-10)
+  }
+})
+
+
+test_that("quest_curve gives the exact mass of each interval of the support", {
+  configurations = list(
+    list(t = rep(c(1, 3, 10), times = c(40, 30, 30)), n = 10000), # separation
+    list(t = rep(c(1, 3, 10), times = c(40, 30, 30)), n = 50),    # p > n
+    list(t = c(rep(0, 10), seq(1, 5, length.out = 40)), n = 100)  # zeros
+  )
+  
+  for (config in configurations) {
+    t = config$t
+    p = length(t)
+    c = p / config$n
+    g = quest_group_eigenvalues(t)
+    support = quest_support(g$s, g$w, c = c, p = p)
+    F_end = (g$p0 + cumsum(support$n_eigen)) / p
+    F_start = c(max(0, 1 - config$n / p, g$p0 / p), F_end[-length(F_end)])
+    
+    for (i in seq_along(F_end)) {
+      curve = quest_curve(c(0, pi / 2), support$u_lower[i], support$u_upper[i],
+                          s = g$s, w = g$w, w0 = g$p0 / p, c = c,
+                          F_start = F_start[i], derivatives = FALSE)
+      expect_equal(curve$F, c(F_start[i], F_end[i]), tolerance = 1e-12)
+    }
+  }
+})
+
+
+test_that("quest_curve computes the derivatives with respect to theta", {
+  t = rep(c(1, 3, 10), times = c(20, 15, 15))
+  g = quest_group_eigenvalues(t)
+  c = 0.4
+  support = quest_support(g$s, g$w, c = c, p = 50)
+  theta = c(0.1, 0.5, 1, 1.5)
+  h = 1e-6
+  
+  curve = function(theta) {
+    quest_curve(theta, support$u_lower[1], support$u_upper[1], s = g$s,
+                w = g$w, w0 = 0, c = c, F_start = 0)
+  }
+  center = curve(theta)
+  plus = curve(theta + h)
+  minus = curve(theta - h)
+  
+  expect_equal(center$dxi_dtheta, (plus$xi - minus$xi) / (2 * h),
+               tolerance = 1e-7)
+  expect_equal(center$dF_dtheta, (plus$F - minus$F) / (2 * h),
+               tolerance = 1e-7)
+})

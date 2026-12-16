@@ -601,6 +601,118 @@ quest_jacobian <- function(t, c, support, grid, y, density, cdf, quantiles,
 }
 
 
+# Exact method ----------------------------------------------------------------------
+#
+# Alternative to Steps 2 and 4-6, which computes the QuEST function as defined
+# in Ledoit and Wolf (2015, Eq. (2.17)) up to quadrature errors, instead of the
+# discretized approximation of Ledoit and Wolf (2017).
+# This method was designed by Nestor Parolya. It relies on three facts:
+#
+# * On the i-th interval [u_lower, u_upper] of the support in u-space, the
+#   curve u(theta) = x + i y(x), with x = u_lower + (u_upper - u_lower)
+#   sin^2(theta) and theta in [0, pi/2], is mapped by Delta onto the i-th
+#   interval of the support of F, and all quantities are smooth in theta up to
+#   the edges.
+#
+# * Exact c.d.f.: along this curve, d xi = Delta'(u) du is real, so that
+#   dF = Im(-1/u) d xi / (pi c) = Im(-Delta'(u) / u du) / (pi c).
+#   Since Delta'(u) = 1 - (1/n) sum_j t_j^2 / (t_j - u)^2, and
+#   t^2 / (u (t - u)^2) = 1/u + 1/(t - u) + t / (t - u)^2, we get that
+#   -Delta'(u) / u is the derivative of
+#   A(u) = (c - 1) log(u) + (1/n) sum_j [- log(t_j - u) + t_j / (t_j - u)],
+#   so that F = constant + Im A(u) / (pi c), where
+#   Im A(u) = (c - 1) arg(u) + (1/n) sum_j atan2(y, t_j - x)
+#             + (1/n) sum_j t_j y / |t_j - u|^2.
+#
+# * The sample eigenvalues q_i = p * int_{bin i} xi dF are computed by
+#   Gauss-Legendre quadrature in theta on each bin {(i-1)/p <= F <= i/p}, whose
+#   endpoints are found by Newton's method on the exact c.d.f.
+
+
+#' Imaginary part of the primitive A(u) of -Delta'(u) / u
+#'
+#' @param x,y real and imaginary parts of u.
+#' @param w0 proportion of zero population eigenvalues.
+#'
+#' @noRd
+quest_ImA <- function(x, y, s, w, w0, c)
+{
+  N = length(x)
+  s_minus_x = outer(x, s, FUN = function(x, s) s - x)
+  y_mat = matrix(y, nrow = N, ncol = length(s))
+  ws_over_dist2 = as.vector((1 / (s_minus_x^2 + y_mat^2)) %*% (w * s))
+
+  ImA = (c - 1) * atan2(y, x) +
+    c * as.vector(atan2(y_mat, s_minus_x) %*% w) +
+    c * w0 * atan2(y, -x) +
+    c * y * ws_over_dist2
+
+  return (ImA)
+}
+
+
+#' Points of the curve u(theta) in u-space and the corresponding quantities
+#'
+#' @param theta vector of values in [0, pi/2].
+#' @param u_lower,u_upper endpoints of an interval of the support in u-space.
+#' @param s,w,w0,c distinct non-zero population eigenvalues, their weights,
+#' the proportion of zero population eigenvalues and the concentration ratio.
+#' @param F_start value of the c.d.f. F at the beginning of the interval.
+#' @param derivatives if `TRUE`, also computes the derivatives of xi and F
+#' with respect to theta.
+#'
+#' @return a list with components `theta`, `x`, `y` (u = x + i y),
+#' `xi` (= Delta(u), the corresponding point in the support of F),
+#' `f` (the density of F at xi), `F` (the c.d.f. at xi), and if
+#' `derivatives = TRUE`, `dxi_dtheta` and `dF_dtheta`.
+#'
+#' @noRd
+quest_curve <- function(theta, u_lower, u_upper, s, w, w0, c, F_start,
+                        derivatives = TRUE)
+{
+  L = u_upper - u_lower
+  x = u_lower + L * sin(theta)^2
+  is_endpoint = theta <= 0 | theta >= pi / 2
+  y = quest_solve_y(xi = x, s = s, w = w, c = c, is_endpoint = is_endpoint)
+
+  dist2 = outer(x, s, FUN = function(x, s) (s - x)^2) + y^2
+  ws_over_dist2 = as.vector((1 / dist2) %*% (w * s))
+
+  # On the curve, Im(Delta(u)) = 0 and Re(Delta(u)) simplifies to
+  # c |u|^2 sum_k w_k s_k / |s_k - u|^2.
+  modulus2 = x^2 + y^2
+  xi = c * modulus2 * ws_over_dist2
+  f = y / (pi * c * modulus2)
+
+  ImA_start = quest_ImA(x = u_lower, y = 0, s = s, w = w, w0 = w0, c = c)
+  ImA = quest_ImA(x = x, y = y, s = s, w = w, w0 = w0, c = c)
+  F_values = F_start + (ImA - ImA_start) / (pi * c)
+
+  result = list(theta = theta, x = x, y = y, xi = xi, f = f, F = F_values)
+
+  if (derivatives) {
+    dx_dtheta = L * sin(2 * theta)
+
+    # Implicit differentiation of sum_k w_k s_k^2 / ((s_k - x)^2 + y^2) = 1/c
+    numerator = as.vector(((outer(x, s, FUN = "-") * (-1)) / dist2^2) %*%
+                            (w * s^2))
+    denominator = as.vector((1 / dist2^2) %*% (w * s^2))
+    dy_dtheta = ifelse(y > 0, numerator / (y * denominator) * dx_dtheta, 0)
+
+    # d xi = Re(Delta'(u) du), with Delta'(u) = 1 - c sum_k w_k s_k^2 / (s_k - u)^2
+    u = complex(real = x, imaginary = y)
+    Delta_prime = 1 - c * as.vector(
+      (1 / outer(u, s, FUN = function(u, s) s - u)^2) %*% (w * s^2))
+    dxi_dtheta = Re(Delta_prime) * dx_dtheta - Im(Delta_prime) * dy_dtheta
+
+    result$dxi_dtheta = dxi_dtheta
+    result$dF_dtheta = f * dxi_dtheta
+  }
+
+  return (result)
+}
+
+
 # Steps 0 to 4 --------------------------------------------------------------------
 
 #' Check the arguments `t` and `n` of the QuEST function
