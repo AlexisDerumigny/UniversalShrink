@@ -1509,3 +1509,96 @@ quest_nonlinear_shrinkage <- function(lambda, t, n, grid_factor = 1)
   
   return (d)
 }
+
+
+# Angle between sample and population eigenvectors -----------------------------
+
+#' Estimator of the squared dot product of sample and population eigenvectors
+#'
+#' Computes the estimator theta(lambda_i, t_j) of the dimension-normalized
+#' squared dot product p (u_i' v_j)^2 between the i-th sample eigenvector and
+#' the j-th population eigenvector, given in Eqs. (8) and (27) of Ledoit and
+#' Wolf (2021):
+#' - for lambda_i > 0,
+#'   theta = c lambda_i t_j /
+#'   |t_j (1 - c - c lambda_i m_F(lambda_i)) - lambda_i|^2,
+#' - for lambda_i = 0 (null space, when p > n),
+#'   theta = 1 / ((1 - 1/c) (1 + m_{\underline F}(0) t_j)).
+#'
+#' Using the change of variable u = -1 / m_{\underline F}, we have
+#' 1 - c - c lambda m_F(lambda) = lambda / u, so that the first formula can be
+#' rewritten as theta = c t_j |u|^2 / (lambda |t_j - u|^2).
+#'
+#' @param lambda vector of sample eigenvalues. Exact zeros are treated as
+#' the zero eigenvalues of a singular sample covariance matrix.
+#' @inheritParams QuEST
+#'
+#' @return a matrix of size `length(lambda) * length(t)` whose (i, j)-th
+#' entry is theta(lambda_i, t_j).
+#'
+#' @references
+#' Ledoit, O. and Wolf, M. (2021). Shrinkage estimation of large covariance
+#' matrices: Keep it simple, statistician? Journal of Multivariate Analysis,
+#' 186, 104796.
+#'
+#' @noRd
+quest_squared_dot_product <- function(lambda, t, n, grid_factor = 1)
+{
+  p = length(t)
+  c = p / n
+  theta = matrix(0, nrow = length(lambda), ncol = p)
+  positive = lambda > 0
+  
+  if (any(positive)) {
+    u = quest_u_at(x = lambda[positive], t = t, n = n,
+                   grid_factor = grid_factor)
+    distance2 = Mod(outer(u, t, FUN = function(u, t) t - u))^2
+    theta[positive, ] = c * outer(Mod(u)^2 / lambda[positive], t) / distance2
+  }
+  if (any(!positive)) {
+    m0 = - 1 / quest_u0(t = t, n = n)
+    theta[!positive, ] = matrix(1 / ((1 - 1 / c) * (1 + m0 * t)),
+                                nrow = sum(!positive), ncol = p, byrow = TRUE)
+  }
+  
+  return (theta)
+}
+
+
+#' Nonlinear shrinkage formulas of Ledoit and Wolf (2021)
+#'
+#' Computes the shrunk eigenvalues phi(lambda_i) of the covariance matrix
+#' estimator sum_i phi(lambda_i) u_i u_i' that is asymptotically optimal for a
+#' given loss function, using the estimator of the squared dot product of
+#' sample and population eigenvectors (`quest_squared_dot_product`).
+#'
+#' Currently implemented:
+#' - `type = "invQuad"`: Inverse Quadratic loss ||S^{-1} Sigma - I||_F^2 / p
+#'   (Theorem 6, Eq. (15), and Table 4 for the null space):
+#'   phi(lambda_i) = sum_j t_j^2 theta(lambda_i, t_j) /
+#'                   sum_j t_j theta(lambda_i, t_j).
+#'
+#' @param lambda vector of sample eigenvalues. Exact zeros are treated as
+#' the zero eigenvalues of a singular sample covariance matrix.
+#' @param type name of the loss function.
+#' @inheritParams QuEST
+#'
+#' @return the vector of shrunk eigenvalues (of the covariance matrix), in the
+#' same order as `lambda`.
+#'
+#' @noRd
+quest_shrinkage_LW2021 <- function(lambda, t, n, type = "invQuad",
+                                   grid_factor = 1)
+{
+  type = match.arg(type, choices = c("invQuad"))
+  
+  theta = quest_squared_dot_product(lambda = lambda, t = t, n = n,
+                                    grid_factor = grid_factor)
+  
+  phi = switch(
+    type,
+    "invQuad" = as.vector(theta %*% t^2) / as.vector(theta %*% t)
+  )
+  
+  return (phi)
+}
