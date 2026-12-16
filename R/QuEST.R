@@ -1229,6 +1229,8 @@ quest_LW2017 <- function(t, n, jacobian, grid_factor, call)
 #'
 #' @param lambda vector of the p sample eigenvalues.
 #' @param n (effective) sample size.
+#' @param quest_method numerical method used to compute the QuEST function,
+#' passed to `QuEST` as its argument `method`.
 #' @param optim_control list of control parameters passed to `stats::optim`.
 #' @param lower_bound lower bound on the rescaled population eigenvalues,
 #' to keep them strictly positive.
@@ -1238,7 +1240,8 @@ quest_LW2017 <- function(t, n, jacobian, grid_factor, call)
 #' `message` and `counts` (as returned by `stats::optim`).
 #'
 #' @noRd
-estimate_eigenvalues_QuEST <- function(lambda, n, optim_control = list(),
+estimate_eigenvalues_QuEST <- function(lambda, n, quest_method = "LW2017",
+                                       optim_control = list(),
                                        lower_bound = 1e-6, verbose = 0)
 {
   p = length(lambda)
@@ -1264,7 +1267,8 @@ estimate_eigenvalues_QuEST <- function(lambda, n, optim_control = list(),
   last_result = NULL
   evaluate = function(t) {
     if (!identical(t, last_t)) {
-      last_result <<- QuEST(t = t, n = n, jacobian = TRUE)
+      last_result <<- QuEST(t = t, n = n, jacobian = TRUE,
+                            method = quest_method)
       last_t <<- t
     }
     return (last_result)
@@ -1287,12 +1291,13 @@ estimate_eigenvalues_QuEST <- function(lambda, n, optim_control = list(),
   optimum = stats::optim(par = t0, fn = fn, gr = gr, method = "L-BFGS-B",
                          lower = lower_bound, control = control)
   
-  # The discretized QuEST function is not differentiable at the points where
-  # the number of intervals of the support changes, since the number of grid
-  # points on each interval changes there. An optimum located at such a kink
-  # makes the line search of L-BFGS-B terminate abnormally (code 52), and
-  # restarting the optimization from this point does not improve it. Therefore
-  # this case is not considered as a failure.
+  # With quest_method = "LW2017", the discretized QuEST function is not
+  # continuous at the points where the number of intervals of the support
+  # changes, since the number of grid points on each interval changes there.
+  # An optimum located at such a point makes the line search of L-BFGS-B
+  # terminate abnormally (code 52), and restarting the optimization from this
+  # point does not improve it. Therefore this case is not considered as a
+  # failure.
   if (!(optimum$convergence %in% c(0, 52))) {
     warning(UniversalShrink_warning_condition_base(
       message = paste0("The inversion of the QuEST function did not converge ",
