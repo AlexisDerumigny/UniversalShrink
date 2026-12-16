@@ -653,7 +653,7 @@ quest_ImA <- function(x, y, s, w, w0, c)
 
 #' Points of the curve u(theta) in u-space and the corresponding quantities
 #'
-#' @param theta vector of values in [0, pi/2].
+#' @param theta vector of values between 0 and pi/2.
 #' @param u_lower,u_upper endpoints of an interval of the support in u-space.
 #' @param s,w,w0,c distinct non-zero population eigenvalues, their weights,
 #' the proportion of zero population eigenvalues and the concentration ratio.

@@ -4,7 +4,14 @@
 \alias{QuEST}
 \title{QuEST function of Ledoit and Wolf (2015)}
 \usage{
-QuEST(t, n, jacobian = FALSE, grid_factor = 1)
+QuEST(
+  t,
+  n,
+  jacobian = FALSE,
+  method = c("LW2017", "exact"),
+  grid_factor = 1,
+  nodes = 16
+)
 }
 \arguments{
 \item{t}{vector of \eqn{p} non-negative population eigenvalues
@@ -17,10 +24,18 @@ computed with centering, this should be the effective sample size
 \item{jacobian}{if \code{TRUE}, the Jacobian matrix of the QuEST function
 is also computed.}
 
-\item{grid_factor}{the number of interior grid points in each interval of
-the support is \code{grid_factor} times the number of population
-eigenvalues corresponding to this interval. The default value \code{1}
-corresponds to the choice of Ledoit and Wolf (2017).}
+\item{method}{numerical method used to compute the QuEST function: either
+\code{"LW2017"} (default), the discretization of Ledoit and Wolf (2017),
+or \code{"exact"}. See Details.}
+
+\item{grid_factor}{only used for \code{method = "LW2017"}: the number of
+interior grid points in each interval of the support is
+\code{grid_factor} times the number of population eigenvalues
+corresponding to this interval. The default value \code{1} corresponds to
+the choice of Ledoit and Wolf (2017).}
+
+\item{nodes}{only used for \code{method = "exact"}: the minimal number of
+Gauss-Legendre nodes used to compute each \eqn{q_{n,p}^i(\mathbf{t})}.}
 }
 \value{
 a list with components
@@ -34,13 +49,16 @@ Otherwise, \code{NULL}.
 with the endpoints in u-space (\code{u_lower}, \code{u_upper}) and in
 x-space (\code{x_lower}, \code{x_upper}), as well as the number of
 population eigenvalues corresponding to each interval (\code{n_eigen}).
-\item \code{grid}: a data frame with the grid points in u-space
+\item \code{grid}: a data frame with points in u-space
 (\code{u + i y}), the corresponding points \code{x} in the support of
 \eqn{F_{n,p}^{\mathbf{t}}}, the density \code{f} and the c.d.f. \code{F}
-at these points.
+at these points. For \code{method = "LW2017"}, these are the points of
+the grid of Ledoit and Wolf (2017); for \code{method = "exact"}, they are
+a regular grid of the parametrization of each interval of the support.
 \item \code{F0}: the mass of \eqn{F_{n,p}^{\mathbf{t}}} at zero.
 \item \code{n}, \code{p}, \code{c}: the sample size, the dimension and the
 concentration ratio \eqn{p/n}.
+\item \code{method}: the numerical method used.
 }
 }
 \description{
@@ -63,13 +81,30 @@ then defined by
 \left(F_{n,p}^{\mathbf{t}}\right)^{-1}(u) \, du,
 \quad i = 1, \dots, p.}
 
-The numerical implementation follows the six steps of Ledoit and Wolf
-(2017): computation of the support of \eqn{F_{n,p}^{\mathbf{t}}} in
-u-space (after the change of variable
-\eqn{u = -1 / \breve{m}_{\underline{F}}(x)}), choice of a grid on this
-support, resolution of the fundamental equation on the grid, computation
-of the density, of the c.d.f., and discretization into \eqn{p} sample
-eigenvalues. The Jacobian of the QuEST function is computed analytically.
+Two numerical methods are available. Both start by computing the support
+of \eqn{F_{n,p}^{\mathbf{t}}} in u-space, after the change of variable
+\eqn{u = -1 / \breve{m}_{\underline{F}}(x)}, and solve the fundamental
+equation in u-space.
+\itemize{
+\item \code{method = "LW2017"} follows the six steps of Ledoit and Wolf (2017):
+choice of a grid on the support with about one point per population
+eigenvalue, resolution of the fundamental equation on the grid,
+computation of the density, of the c.d.f. (by the trapezoidal rule), and
+discretization into \eqn{p} sample eigenvalues (by integrating a
+piecewise linear approximation of the quantile function). This is a
+discretized approximation of the QuEST function, whose error is of the
+order of \eqn{10^{-3}} for \eqn{p} around 50, and which is not continuous
+in \eqn{\mathbf{t}} when the number of intervals of the support changes.
+\item \code{method = "exact"} computes the QuEST function as defined above, up to
+quadrature errors. It uses a closed-form expression of the c.d.f.
+\eqn{F_{n,p}^{\mathbf{t}}} along a smooth parametrization of each
+interval of the support, finds the quantiles
+\eqn{(F_{n,p}^{\mathbf{t}})^{-1}(i/p)} by Newton's method, and computes
+each \eqn{q_{n,p}^i(\mathbf{t})} by Gauss-Legendre quadrature. This
+method was designed by Nestor Parolya. It is more accurate, but slower.
+}
+
+The Jacobian of the QuEST function is computed analytically.
 }
 \examples{
 # Marchenko-Pastur case: all population eigenvalues are equal to 1
@@ -77,6 +112,11 @@ result = QuEST(t = rep(1, 100), n = 200)
 plot(result$grid$x, result$grid$f, type = "l",
      xlab = "x", ylab = "density")
 range(result$q) # close to (1 - sqrt(1/2))^2 and (1 + sqrt(1/2))^2
+
+# The exact method is more accurate than the discretization of
+# Ledoit and Wolf (2017): the trace is preserved up to rounding errors
+sum(QuEST(t = rep(1, 100), n = 200)$q) - 100
+sum(QuEST(t = rep(1, 100), n = 200, method = "exact")$q) - 100
 
 # Population eigenvalues 1, 3 and 10
 t = rep(c(1, 3, 10), times = c(40, 30, 30))
