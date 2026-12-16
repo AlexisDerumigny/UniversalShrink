@@ -510,3 +510,45 @@ test_that("QuEST(method = 'exact') is continuous when intervals of the support m
   LW2017_upper = QuEST(t, n = upper, method = "LW2017")$q
   expect_gt(max(abs(LW2017_lower - LW2017_upper)), 1e-4)
 })
+
+
+test_that("the Jacobian of QuEST(method = 'exact') agrees with finite differences", {
+  finite_differences = function(t, n, h = 1e-6) {
+    sapply(seq_along(t), function(k) {
+      t_plus = t_minus = t
+      t_plus[k] = t[k] + h
+      t_minus[k] = t[k] - h
+      (QuEST(t_plus, n, method = "exact")$q -
+         QuEST(t_minus, n, method = "exact")$q) / (2 * h)
+    })
+  }
+  
+  set.seed(1)
+  configurations = list(
+    list(t = runif(25, 1, 10), n = 50),                    # p < n
+    list(t = runif(25, 1, 10), n = 15),                    # p > n
+    list(t = c(rep(1, 8), rep(5, 8), 20 + 1:9), n = 3000), # separation
+    list(t = rep(c(1, 2), each = 12), n = 40)              # ties
+  )
+  
+  for (config in configurations) {
+    result = QuEST(config$t, config$n, jacobian = TRUE, method = "exact")
+    J_fd = finite_differences(config$t, config$n)
+    
+    expect_equal(dim(result$jacobian), c(length(config$t), length(config$t)))
+    expect_equal(result$jacobian, J_fd, tolerance = 1e-6)
+  }
+})
+
+
+test_that("the Jacobian of QuEST(method = 'exact') satisfies Euler's identity", {
+  set.seed(2)
+  for (t in list(runif(40, 1, 5), c(rep(0, 5), runif(35, 1, 5)))) {
+    for (n in c(60, 20)) {
+      result = QuEST(t, n = n, jacobian = TRUE, method = "exact")
+      expect_equal(as.vector(result$jacobian %*% t), result$q,
+                   tolerance = 1e-10)
+    }
+  }
+  expect_null(QuEST(t, n = 60, method = "exact")$jacobian)
+})

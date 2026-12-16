@@ -787,6 +787,48 @@ quest_exact_bin_edges <- function(targets, theta_grid, F_grid, curve_fun,
 }
 
 
+#' Jacobian of the exact QuEST function on the bins of an interval
+#'
+#' The derivative of q_i with respect to t_j is
+#'   d q_i / d t_j = (1 / pi) int_{bin i} y / |t_j - u|^2 d xi,
+#' where u = x + i y is the point of u-space corresponding to xi.
+#'
+#' Derivation (by Nestor Parolya's formula, checked as follows). Since
+#' q_i = p int_{(i-1)/p}^{i/p} F^{-1}(v; t) dv, and F(F^{-1}(v; t); t) = v,
+#'   d q_i / d t_j = - p int_{bin i} dF(xi; t) / d t_j d xi,
+#' where the derivative of F is taken at fixed xi. Using F = constant +
+#' Im A(u; t) / (pi c) and xi = Delta(u; t), with A' = -Delta' / u,
+#'   dA / d t_j = A'(u) du / d t_j + (partial A / partial t_j)
+#'              = (partial Delta / partial t_j) / u
+#'                + (partial A / partial t_j)
+#'              = (1/n) u / (t_j - u)^2 - (1/n) t_j / (t_j - u)^2
+#'              = - (1/n) / (t_j - u),
+#' so that dF / d t_j = - Im(1 / (t_j - u)) / (pi p) = - y / (pi p |t_j - u|^2).
+#' (The constant only depends on t through the numbers of eigenvalues in
+#' each interval of the support, which are locally constant.)
+#'
+#' This satisfies Euler's identity sum_j t_j d q_i / d t_j = q_i, since
+#' sum_j t_j / |t_j - u|^2 = n xi / |u|^2 and y / |u|^2 = pi c f(xi).
+#'
+#' @param curve_nodes result of `quest_curve` at the quadrature nodes.
+#' @param weights quadrature weights (in theta).
+#' @param bin index of the bin of each node.
+#'
+#' @return a matrix with one row per bin and p columns.
+#'
+#' @noRd
+quest_exact_jacobian_bins <- function(t, curve_nodes, weights, bin)
+{
+  values = unique(t)
+  dist2 = outer(curve_nodes$x, values, FUN = function(x, t) (t - x)^2) +
+    curve_nodes$y^2
+  integrand = (weights * curve_nodes$y * curve_nodes$dxi_dtheta / pi) / dist2
+  J_values = rowsum(integrand, bin)
+
+  return (J_values[, match(t, values), drop = FALSE])
+}
+
+
 #' QuEST function computed by the exact method
 #'
 #' @inheritParams QuEST
@@ -806,6 +848,7 @@ quest_exact <- function(t, n, jacobian, nodes, call)
   masses = quest_interval_masses(groups = groups, support = support, n = n)
 
   q = numeric(p)
+  J = if (jacobian) { matrix(0, nrow = p, ncol = p) } else { NULL }
   position = masses$n_zero
   grids = vector("list", length(support$u_lower))
 
@@ -856,6 +899,11 @@ quest_exact <- function(t, n, jacobian, nodes, call)
     q[position + seq_len(m)] = rowsum(weighted_dF * curve_nodes$xi, bin)[, 1] /
       bin_mass
 
+    if (jacobian) {
+      J[position + seq_len(m), ] = quest_exact_jacobian_bins(
+        t = t, curve_nodes = curve_nodes, weights = weights, bin = bin)
+    }
+
     position = position + m
   }
 
@@ -865,7 +913,7 @@ quest_exact <- function(t, n, jacobian, nodes, call)
 
   result = list(
     q = q,
-    jacobian = NULL,
+    jacobian = J,
     support = data.frame(u_lower = support$u_lower,
                          u_upper = support$u_upper,
                          x_lower = grid$x[first],
