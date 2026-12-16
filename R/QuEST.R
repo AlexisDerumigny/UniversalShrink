@@ -713,6 +713,171 @@ quest_curve <- function(theta, u_lower, u_upper, s, w, w0, c, F_start,
 }
 
 
+#' Nodes and weights of the Gauss-Legendre quadrature on (-1, 1)
+#'
+#' Computed by the Golub-Welsch algorithm.
+#'
+#' @noRd
+quest_gauss_legendre <- function(m)
+{
+  if (m == 1) {
+    return (list(x = 0, w = 2))
+  }
+  k = seq_len(m - 1)
+  b = k / sqrt(4 * k^2 - 1)
+  J = matrix(0, nrow = m, ncol = m)
+  J[cbind(k, k + 1)] = b
+  J[cbind(k + 1, k)] = b
+  eig = eigen(J, symmetric = TRUE)
+  o = order(eig$values)
+
+  return (list(x = eig$values[o], w = 2 * eig$vectors[1, o]^2))
+}
+
+
+#' Values of theta at which the exact c.d.f. reaches given targets
+#'
+#' Vectorized Newton's method, safeguarded by bisection, on F(theta) - target,
+#' where F is increasing in theta. The initial brackets are given by a grid
+#' of values of theta and of the c.d.f.
+#'
+#' @param targets values of the c.d.f., in increasing order.
+#' @param theta_grid,F_grid grid of values of theta, and the corresponding
+#' values of the c.d.f.
+#' @param curve_fun function of theta returning the result of `quest_curve`.
+#'
+#' @noRd
+quest_exact_bin_edges <- function(targets, theta_grid, F_grid, curve_fun,
+                                  maxit = 100)
+{
+  G = length(theta_grid)
+  j = pmin(pmax(findInterval(targets, F_grid, left.open = TRUE), 1), G - 1)
+  lower = theta_grid[j]
+  upper = theta_grid[j + 1]
+
+  # Initial value: linear interpolation in the cell
+  ratio = (targets - F_grid[j]) / (F_grid[j + 1] - F_grid[j])
+  ratio[!is.finite(ratio)] = 0.5
+  theta = lower + (upper - lower) * pmin(pmax(ratio, 0), 1)
+
+  active = seq_along(targets)
+  for (iter in seq_len(maxit)) {
+    if (length(active) == 0) { break }
+
+    curve = curve_fun(theta[active])
+    residual = curve$F - targets[active]
+
+    below = residual < 0
+    lower[active[below]] = theta[active[below]]
+    upper[active[!below]] = theta[active[!below]]
+
+    converged = abs(residual) <= 4 * .Machine$double.eps |
+      upper[active] - lower[active] <= 4 * .Machine$double.eps
+
+    new_theta = theta[active] - residual / curve$dF_dtheta
+    outside = !is.finite(new_theta) | new_theta <= lower[active] |
+      new_theta >= upper[active]
+    new_theta[outside] = (lower[active[outside]] + upper[active[outside]]) / 2
+
+    theta[active[!converged]] = new_theta[!converged]
+    active = active[!converged]
+  }
+
+  return (theta)
+}
+
+
+#' QuEST function computed by the exact method
+#'
+#' @inheritParams QuEST
+#' @noRd
+quest_exact <- function(t, n, jacobian, nodes, call)
+{
+  quest_check_arguments(t = t, n = n, call = call)
+
+  p = length(t)
+  c = p / n
+  groups = quest_group_eigenvalues(t)
+  s = groups$s
+  w = groups$w
+  w0 = groups$p0 / p
+
+  support = quest_support(s = s, w = w, c = c, p = p)
+  masses = quest_interval_masses(groups = groups, support = support, n = n)
+
+  q = numeric(p)
+  position = masses$n_zero
+  grids = vector("list", length(support$u_lower))
+
+  for (i in seq_along(support$u_lower)) {
+    curve_fun = function(theta, derivatives = TRUE) {
+      quest_curve(theta, u_lower = support$u_lower[i],
+                  u_upper = support$u_upper[i], s = s, w = w, w0 = w0, c = c,
+                  F_start = masses$F_start[i], derivatives = derivatives)
+    }
+    # Number of sample eigenvalues in this interval
+    m = round(p * (masses$F_end[i] - masses$F_start[i]))
+
+    # Grid on the curve, used for the initial brackets and returned
+    n_grid = max(32, 4 * m)
+    theta_grid = (pi / 2) * (0:n_grid) / n_grid
+    curve_grid = curve_fun(theta_grid, derivatives = FALSE)
+    grids[[i]] = data.frame(interval = i, u = curve_grid$x, y = curve_grid$y,
+                            x = curve_grid$xi, f = curve_grid$f,
+                            F = curve_grid$F)
+
+    if (m == 0) { next }
+
+    # Endpoints of the bins {F_start + (k-1)/p <= F <= F_start + k/p}
+    if (m > 1) {
+      edges = quest_exact_bin_edges(
+        targets = masses$F_start[i] + seq_len(m - 1) / p,
+        theta_grid = theta_grid, F_grid = cummax(curve_grid$F),
+        curve_fun = curve_fun)
+      bounds = c(0, edges, pi / 2)
+    } else {
+      bounds = c(0, pi / 2)
+    }
+
+    # Gauss-Legendre quadrature on each bin (more nodes for few bins)
+    n_nodes = min(64, max(nodes, ceiling(256 / m)))
+    gauss_legendre = quest_gauss_legendre(n_nodes)
+    half_width = diff(bounds) / 2
+    middle = (bounds[-1] + bounds[-length(bounds)]) / 2
+    theta_nodes = as.vector(outer(gauss_legendre$x, half_width) +
+                              rep(middle, each = n_nodes))
+    weights = as.vector(outer(gauss_legendre$w, half_width))
+    bin = rep(seq_len(m), each = n_nodes)
+
+    curve_nodes = curve_fun(theta_nodes)
+    weighted_dF = weights * curve_nodes$dF_dtheta
+    bin_mass = rowsum(weighted_dF, bin)[, 1]
+    # q = p * int_bin xi dF, written as the mean of xi on the bin
+    q[position + seq_len(m)] = rowsum(weighted_dF * curve_nodes$xi, bin)[, 1] /
+      bin_mass
+
+    position = position + m
+  }
+
+  grid = do.call(rbind, grids)
+  first = !duplicated(grid$interval)
+  last = !duplicated(grid$interval, fromLast = TRUE)
+
+  result = list(
+    q = q,
+    jacobian = NULL,
+    support = data.frame(u_lower = support$u_lower,
+                         u_upper = support$u_upper,
+                         x_lower = grid$x[first],
+                         x_upper = grid$x[last],
+                         n_eigen = support$n_eigen),
+    grid = grid,
+    F0 = masses$F0, n = n, p = p, c = c)
+
+  return (result)
+}
+
+
 # Steps 0 to 4 --------------------------------------------------------------------
 
 #' Check the arguments `t` and `n` of the QuEST function
@@ -778,6 +943,30 @@ quest_density_on_grid <- function(t, n, grid_factor = 1, call = sys.call(-1))
 }
 
 
+#' Mass at zero and masses of the intervals of the support
+#'
+#' The limiting distribution F has a mass max(1 - n/p, p0/p) at zero, and the
+#' number of sample eigenvalues in each interval of its support is given by
+#' the number of population eigenvalues in this interval (exact separation,
+#' Bai and Silverstein, 1999).
+#'
+#' @return a list with components `F0` (the mass at zero), `n_zero` (the
+#' number of zero sample eigenvalues, p * F0), `F_start` and `F_end` (the
+#' values of F at the beginning and the end of each interval).
+#'
+#' @noRd
+quest_interval_masses <- function(groups, support, n)
+{
+  p = groups$p
+  F0 = max(0, 1 - n / p, groups$p0 / p)
+  F_end = (groups$p0 + cumsum(support$n_eigen)) / p
+  F_start = c(F0, F_end[-length(F_end)])
+
+  return (list(F0 = F0, n_zero = round(p * F0),
+               F_start = F_start, F_end = F_end))
+}
+
+
 # The QuEST function ------------------------------------------------------------
 
 #' QuEST function of Ledoit and Wolf (2015)
@@ -800,13 +989,30 @@ quest_density_on_grid <- function(t, n, grid_factor = 1, call = sys.call(-1))
 #' \left(F_{n,p}^{\mathbf{t}}\right)^{-1}(u) \, du,
 #' \quad i = 1, \dots, p.}
 #'
-#' The numerical implementation follows the six steps of Ledoit and Wolf
-#' (2017): computation of the support of \eqn{F_{n,p}^{\mathbf{t}}} in
-#' u-space (after the change of variable
-#' \eqn{u = -1 / \breve{m}_{\underline{F}}(x)}), choice of a grid on this
-#' support, resolution of the fundamental equation on the grid, computation
-#' of the density, of the c.d.f., and discretization into \eqn{p} sample
-#' eigenvalues. The Jacobian of the QuEST function is computed analytically.
+#' Two numerical methods are available. Both start by computing the support
+#' of \eqn{F_{n,p}^{\mathbf{t}}} in u-space, after the change of variable
+#' \eqn{u = -1 / \breve{m}_{\underline{F}}(x)}, and solve the fundamental
+#' equation in u-space.
+#'
+#' - \code{method = "LW2017"} follows the six steps of Ledoit and Wolf (2017):
+#'   choice of a grid on the support with about one point per population
+#'   eigenvalue, resolution of the fundamental equation on the grid,
+#'   computation of the density, of the c.d.f. (by the trapezoidal rule), and
+#'   discretization into \eqn{p} sample eigenvalues (by integrating a
+#'   piecewise linear approximation of the quantile function). This is a
+#'   discretized approximation of the QuEST function, whose error is of the
+#'   order of \eqn{10^{-3}} for \eqn{p} around 50, and which is not continuous
+#'   in \eqn{\mathbf{t}} when the number of intervals of the support changes.
+#'
+#' - \code{method = "exact"} computes the QuEST function as defined above, up to
+#'   quadrature errors. It uses a closed-form expression of the c.d.f.
+#'   \eqn{F_{n,p}^{\mathbf{t}}} along a smooth parametrization of each
+#'   interval of the support, finds the quantiles
+#'   \eqn{(F_{n,p}^{\mathbf{t}})^{-1}(i/p)} by Newton's method, and computes
+#'   each \eqn{q_{n,p}^i(\mathbf{t})} by Gauss-Legendre quadrature. This
+#'   method was designed by Nestor Parolya. It is more accurate, but slower.
+#'
+#' The Jacobian of the QuEST function is computed analytically.
 #'
 #' @param t vector of \eqn{p} non-negative population eigenvalues
 #' (not all zero).
@@ -815,10 +1021,16 @@ quest_density_on_grid <- function(t, n, grid_factor = 1, call = sys.call(-1))
 #' \eqn{n - 1}.
 #' @param jacobian if \code{TRUE}, the Jacobian matrix of the QuEST function
 #' is also computed.
-#' @param grid_factor the number of interior grid points in each interval of
-#' the support is \code{grid_factor} times the number of population
-#' eigenvalues corresponding to this interval. The default value \code{1}
-#' corresponds to the choice of Ledoit and Wolf (2017).
+#' @param method numerical method used to compute the QuEST function: either
+#' \code{"LW2017"} (default), the discretization of Ledoit and Wolf (2017),
+#' or \code{"exact"}. See Details.
+#' @param grid_factor only used for \code{method = "LW2017"}: the number of
+#' interior grid points in each interval of the support is
+#' \code{grid_factor} times the number of population eigenvalues
+#' corresponding to this interval. The default value \code{1} corresponds to
+#' the choice of Ledoit and Wolf (2017).
+#' @param nodes only used for \code{method = "exact"}: the minimal number of
+#' Gauss-Legendre nodes used to compute each \eqn{q_{n,p}^i(\mathbf{t})}.
 #'
 #' @return a list with components
 #' - \code{q}: the vector of the \eqn{p} sample eigenvalues
@@ -830,13 +1042,16 @@ quest_density_on_grid <- function(t, n, grid_factor = 1, call = sys.call(-1))
 #'   with the endpoints in u-space (\code{u_lower}, \code{u_upper}) and in
 #'   x-space (\code{x_lower}, \code{x_upper}), as well as the number of
 #'   population eigenvalues corresponding to each interval (\code{n_eigen}).
-#' - \code{grid}: a data frame with the grid points in u-space
+#' - \code{grid}: a data frame with points in u-space
 #'   (\code{u + i y}), the corresponding points \code{x} in the support of
 #'   \eqn{F_{n,p}^{\mathbf{t}}}, the density \code{f} and the c.d.f. \code{F}
-#'   at these points.
+#'   at these points. For \code{method = "LW2017"}, these are the points of
+#'   the grid of Ledoit and Wolf (2017); for \code{method = "exact"}, they are
+#'   a regular grid of the parametrization of each interval of the support.
 #' - \code{F0}: the mass of \eqn{F_{n,p}^{\mathbf{t}}} at zero.
 #' - \code{n}, \code{p}, \code{c}: the sample size, the dimension and the
 #'   concentration ratio \eqn{p/n}.
+#' - \code{method}: the numerical method used.
 #'
 #' @references
 #' Ledoit, O., & Wolf, M. (2015).
@@ -860,6 +1075,11 @@ quest_density_on_grid <- function(t, n, grid_factor = 1, call = sys.call(-1))
 #'      xlab = "x", ylab = "density")
 #' range(result$q) # close to (1 - sqrt(1/2))^2 and (1 + sqrt(1/2))^2
 #'
+#' # The exact method is more accurate than the discretization of
+#' # Ledoit and Wolf (2017): the trace is preserved up to rounding errors
+#' sum(QuEST(t = rep(1, 100), n = 200)$q) - 100
+#' sum(QuEST(t = rep(1, 100), n = 200, method = "exact")$q) - 100
+#'
 #' # Population eigenvalues 1, 3 and 10
 #' t = rep(c(1, 3, 10), times = c(40, 30, 30))
 #' result = QuEST(t = t, n = 1000)
@@ -868,10 +1088,34 @@ quest_density_on_grid <- function(t, n, grid_factor = 1, call = sys.call(-1))
 #' result$support
 #'
 #' @export
-QuEST <- function(t, n, jacobian = FALSE, grid_factor = 1)
+QuEST <- function(t, n, jacobian = FALSE, method = c("LW2017", "exact"),
+                  grid_factor = 1, nodes = 16)
+{
+  method = match.arg(method)
+  call_ = sys.call()
+
+  result = switch(
+    method,
+    "LW2017" = quest_LW2017(t = t, n = n, jacobian = jacobian,
+                            grid_factor = grid_factor, call = call_),
+    "exact" = quest_exact(t = t, n = n, jacobian = jacobian, nodes = nodes,
+                          call = call_)
+  )
+  result$method = method
+
+  return (result)
+}
+
+
+#' QuEST function with the discretization of Ledoit and Wolf (2017)
+#'
+#' @inheritParams QuEST
+#' @noRd
+quest_LW2017 <- function(t, n, jacobian, grid_factor, call)
 {
   # Steps 0 to 4
-  steps = quest_density_on_grid(t = t, n = n, grid_factor = grid_factor)
+  steps = quest_density_on_grid(t = t, n = n, grid_factor = grid_factor,
+                                call = call)
   p = steps$p
   c = steps$c
   groups = steps$groups
@@ -881,12 +1125,11 @@ QuEST <- function(t, n, jacobian = FALSE, grid_factor = 1)
   y = steps$y
   density = steps$density
 
-  # Mass at zero, and values of F at the end of each interval of the support
-  # (Bai and Silverstein, 1999)
-  F0 = max(0, 1 - n / p, groups$p0 / p)
-  n_zero = round(p * F0)
-  F_end = (groups$p0 + cumsum(support$n_eigen)) / p
-  F_start = c(F0, F_end[-length(F_end)])
+  masses = quest_interval_masses(groups = groups, support = support, n = n)
+  F0 = masses$F0
+  n_zero = masses$n_zero
+  F_start = masses$F_start
+  F_end = masses$F_end
 
   # Step 5: c.d.f.
   cdf = quest_cdf(x = density$x, f = density$f, interval = grid$interval,
