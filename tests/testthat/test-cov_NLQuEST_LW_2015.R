@@ -110,3 +110,43 @@ test_that("cov_NLQuEST_oracle_LW_2015 does not shrink when Sigma = identity", {
   expect_error(cov_NLQuEST_oracle_LW_2015(X, Sigma = diag(p + 1)),
                class = "InvalidArgumentError")
 })
+
+
+test_that("cov_NLQuEST_LW_2015 works with quest_method = 'exact'", {
+  for (config in list(c(p = 50, n = 100), c(p = 50, n = 25))) {
+    ex = make_QuEST_example(p = config[["p"]], n = config[["n"]])
+    
+    exact = cov_NLQuEST_LW_2015(ex$X, quest_method = "exact")
+    LW2017 = cov_NLQuEST_LW_2015(ex$X)
+    
+    expect_equal(exact$quest_method, "exact")
+    expect_equal(LW2017$quest_method, "LW2017")
+    expect_true(exact$optimization$convergence %in% c(0, 52))
+    
+    loss_sample = LossFrobenius2(cov(ex$X), ex$Sigma, type = "covariance")
+    loss_exact = LossFrobenius2(exact, ex$Sigma)
+    loss_LW2017 = LossFrobenius2(LW2017, ex$Sigma)
+    expect_lt(loss_exact, loss_sample / 2)
+    expect_equal(loss_exact, loss_LW2017, tolerance = 0.1)
+  }
+})
+
+
+test_that("cov_NLQuEST_LW_2015(bounds = 'sample') keeps tau between the sample eigenvalues", {
+  for (config in list(c(p = 50, n = 100), c(p = 50, n = 25))) {
+    ex = make_QuEST_example(p = config[["p"]], n = config[["n"]])
+    lambda = eigen(cov(ex$X), symmetric = TRUE, only.values = TRUE)$values
+    lambda_min = min(lambda[seq_len(min(config[["p"]], config[["n"]] - 1))])
+    
+    estimate = cov_NLQuEST_LW_2015(ex$X, bounds = "sample")
+    
+    expect_equal(estimate$bounds, "sample")
+    expect_true(all(estimate$tau >= lambda_min * (1 - 1e-10)))
+    expect_true(all(estimate$tau <= max(lambda) * (1 + 1e-10)))
+    
+    loss_sample = LossFrobenius2(cov(ex$X), ex$Sigma, type = "covariance")
+    expect_lt(LossFrobenius2(estimate, ex$Sigma), loss_sample / 2)
+  }
+  
+  expect_equal(cov_NLQuEST_LW_2015(ex$X)$bounds, "none")
+})

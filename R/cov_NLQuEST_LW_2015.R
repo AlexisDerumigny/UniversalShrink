@@ -45,6 +45,21 @@
 #'
 #' @inheritParams cov_with_centering
 #'
+#' @param quest_method numerical method used to compute the QuEST function
+#' during the estimation of the population eigenvalues: either
+#' \code{"LW2017"} (default), the discretization of Ledoit and Wolf (2017),
+#' or \code{"exact"}, which is more accurate but slower. See [QuEST()].
+#'
+#' @param bounds constraints on the estimated population eigenvalues
+#' \eqn{\hat{\tau}_n}:
+#' - \code{"none"} (default): they are only constrained to be positive, as
+#'   in Ledoit and Wolf (2015).
+#' - \code{"sample"}: they are constrained to lie between the smallest
+#'   positive sample eigenvalue and the largest sample eigenvalue. This is an
+#'   additional regularization, which is not part of the estimator of Ledoit
+#'   and Wolf (2015), and which stabilizes the estimation of the smallest
+#'   population eigenvalues.
+#'
 #' @param optim_control a list of control parameters passed to
 #' \code{stats::\link[stats]{optim}} for the estimation of the population
 #' eigenvalues. By default, \code{maxit = 1000}.
@@ -93,10 +108,14 @@
 #' abline(a = 0, b = 1)
 #'
 #' @export
-cov_NLQuEST_LW_2015 <- function(X, centeredCov = TRUE, optim_control = list(),
-                                verbose = 0)
+cov_NLQuEST_LW_2015 <- function(X, centeredCov = TRUE,
+                                quest_method = c("LW2017", "exact"),
+                                bounds = c("none", "sample"),
+                                optim_control = list(), verbose = 0)
 {
   call_ = match.call()
+  quest_method = match.arg(quest_method)
+  bounds = match.arg(bounds)
   n = nrow(X)
   p = ncol(X)
   c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov,
@@ -107,8 +126,8 @@ cov_NLQuEST_LW_2015 <- function(X, centeredCov = TRUE, optim_control = list(),
                                     n_eff = n_eff)
 
   estimation = estimate_eigenvalues_QuEST(
-    lambda = sample_eigen$lambda, n = n_eff, optim_control = optim_control,
-    verbose = verbose)
+    lambda = sample_eigen$lambda, n = n_eff, quest_method = quest_method,
+    bounds = bounds, optim_control = optim_control, verbose = verbose)
 
   d = quest_nonlinear_shrinkage(lambda = sample_eigen$lambda,
                                 t = estimation$tau, n = n_eff)
@@ -125,6 +144,8 @@ cov_NLQuEST_LW_2015 <- function(X, centeredCov = TRUE, optim_control = list(),
     call = call_,
     tau = estimation$tau,
     d = d,
+    quest_method = quest_method,
+    bounds = bounds,
     optimization = estimation[c("initial_value", "objective", "convergence",
                                 "message", "counts")]
   )

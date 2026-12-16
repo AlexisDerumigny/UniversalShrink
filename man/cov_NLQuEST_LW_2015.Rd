@@ -4,7 +4,14 @@
 \alias{cov_NLQuEST_LW_2015}
 \title{Nonlinear shrinkage of the covariance matrix based on the QuEST function}
 \usage{
-cov_NLQuEST_LW_2015(X, centeredCov = TRUE, optim_control = list(), verbose = 0)
+cov_NLQuEST_LW_2015(
+  X,
+  centeredCov = TRUE,
+  quest_method = c("LW2017", "exact"),
+  bounds = c("none", "sample"),
+  optim_control = list(),
+  verbose = 0
+)
 }
 \arguments{
 \item{X}{data matrix (rows are observations, columns are features).}
@@ -14,6 +21,23 @@ matrix \eqn{\mathbf{S}_n} is computed by using centering, i.e. the mean vector
 is replaced by its sample counterpart. If \code{FALSE}, then the sample
 covariance matrix \eqn{\mathbf{S}_n} is computed assuming the mean vector is
 zero.}
+
+\item{quest_method}{numerical method used to compute the QuEST function
+during the estimation of the population eigenvalues: either
+\code{"LW2017"} (default), the discretization of Ledoit and Wolf (2017),
+or \code{"exact"}, which is more accurate but slower. See \code{\link[=QuEST]{QuEST()}}.}
+
+\item{bounds}{constraints on the estimated population eigenvalues
+\eqn{\hat{\tau}_n}:
+\itemize{
+\item \code{"none"} (default): they are only constrained to be positive, as
+in Ledoit and Wolf (2015).
+\item \code{"sample"}: they are constrained to lie between the smallest
+positive sample eigenvalue and the largest sample eigenvalue. This is an
+additional regularization, which is not part of the estimator of Ledoit
+and Wolf (2015), and which stabilizes the estimation of the smallest
+population eigenvalues.
+}}
 
 \item{optim_control}{a list of control parameters passed to
 \code{stats::\link[stats]{optim}} for the estimation of the population
