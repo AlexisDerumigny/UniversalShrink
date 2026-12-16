@@ -52,7 +52,8 @@
 #' @template returns-EstimatedPrecisionMatrix
 #'
 #' @details
-#' The returned object also contains the components \code{tau} (the
+#' The returned object also contains the components \code{quest_method} and
+#' \code{bounds}, \code{tau} (the
 #' estimated population eigenvalues \eqn{\hat{\tau}}, in increasing order),
 #' \code{d} (the eigenvalues \eqn{1 / \hat{\varphi}(\lambda_i)} of the
 #' estimated precision matrix, corresponding to the sample eigenvalues in
@@ -88,10 +89,14 @@
 #' LossInverseFrobenius2(estimatedPrec_invQuad, Sigma)
 #'
 #' @export
-prec_invQuad_LW2021 <- function(X, centeredCov = TRUE, optim_control = list(),
-                                verbose = 0)
+prec_invQuad_LW2021 <- function(X, centeredCov = TRUE,
+                                quest_method = c("LW2017", "exact"),
+                                bounds = c("none", "sample"),
+                                optim_control = list(), verbose = 0)
 {
   call_ = match.call()
+  quest_method = match.arg(quest_method)
+  bounds = match.arg(bounds)
   n = nrow(X)
   p = ncol(X)
   c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov,
@@ -102,8 +107,8 @@ prec_invQuad_LW2021 <- function(X, centeredCov = TRUE, optim_control = list(),
                                     n_eff = n_eff)
 
   estimation = estimate_eigenvalues_QuEST(
-    lambda = sample_eigen$lambda, n = n_eff, optim_control = optim_control,
-    verbose = verbose)
+    lambda = sample_eigen$lambda, n = n_eff, quest_method = quest_method,
+    bounds = bounds, optim_control = optim_control, verbose = verbose)
 
   phi = quest_shrinkage_LW2021(lambda = sample_eigen$lambda,
                                t = estimation$tau, n = n_eff,
@@ -122,6 +127,8 @@ prec_invQuad_LW2021 <- function(X, centeredCov = TRUE, optim_control = list(),
     call = call_,
     tau = estimation$tau,
     d = d,
+    quest_method = quest_method,
+    bounds = bounds,
     optimization = estimation[c("initial_value", "objective", "convergence",
                                 "message", "counts")]
   )

@@ -120,3 +120,21 @@ test_that("prec_invQuad_oracle_LW2021 does not shrink when Sigma = identity", {
   expect_error(prec_invQuad_oracle_LW2021(X, Sigma = diag(p + 1)),
                class = "InvalidArgumentError")
 })
+
+
+test_that("prec_invQuad_LW2021 works with quest_method = 'exact' and bounds = 'sample'", {
+  ex = make_invQuad_example(p = 50, n = 100)
+  lambda = eigen(cov(ex$X), symmetric = TRUE, only.values = TRUE)$values
+  loss_oracle = LossInverseFrobenius2(
+    prec_invQuad_finite_sample_oracle(ex$X, ex$Sigma), ex$Sigma)
+  
+  exact = prec_invQuad_LW2021(ex$X, quest_method = "exact")
+  expect_equal(exact$quest_method, "exact")
+  expect_lt(LossInverseFrobenius2(exact, ex$Sigma), 1.1 * loss_oracle)
+  
+  bounded = prec_invQuad_LW2021(ex$X, bounds = "sample")
+  expect_equal(bounded$bounds, "sample")
+  expect_true(all(bounded$tau >= min(lambda) * (1 - 1e-10)))
+  expect_true(all(bounded$tau <= max(lambda) * (1 + 1e-10)))
+  expect_lt(LossInverseFrobenius2(bounded, ex$Sigma), 1.1 * loss_oracle)
+})
