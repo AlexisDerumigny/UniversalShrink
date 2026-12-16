@@ -1231,9 +1231,16 @@ quest_LW2017 <- function(t, n, jacobian, grid_factor, call)
 #' @param n (effective) sample size.
 #' @param quest_method numerical method used to compute the QuEST function,
 #' passed to `QuEST` as its argument `method`.
+#' @param bounds constraints on the estimated population eigenvalues:
+#' - `"none"`: they are only constrained to be positive, through
+#'   `lower_bound`. This is the estimator of Ledoit and Wolf (2015).
+#' - `"sample"`: they are constrained to lie between the smallest positive
+#'   sample eigenvalue and the largest sample eigenvalue. This is an
+#'   additional regularization, which stabilizes the estimation of the
+#'   smallest population eigenvalues.
 #' @param optim_control list of control parameters passed to `stats::optim`.
 #' @param lower_bound lower bound on the rescaled population eigenvalues,
-#' to keep them strictly positive.
+#' to keep them strictly positive (only used for `bounds = "none"`).
 #'
 #' @return a list with components `tau` (the estimated population eigenvalues,
 #' sorted in increasing order), `initial_value`, `objective`, `convergence`,
@@ -1241,6 +1248,7 @@ quest_LW2017 <- function(t, n, jacobian, grid_factor, call)
 #'
 #' @noRd
 estimate_eigenvalues_QuEST <- function(lambda, n, quest_method = "LW2017",
+                                       bounds = "none",
                                        optim_control = list(),
                                        lower_bound = 1e-6, verbose = 0)
 {
@@ -1260,7 +1268,16 @@ estimate_eigenvalues_QuEST <- function(lambda, n, quest_method = "LW2017",
                        xout = seq(0, 1, length.out = p))$y
     t0 = t0 / mean(t0)
   }
-  t0 = pmax(t0, lower_bound)
+
+  # Constraints
+  if (bounds == "sample") {
+    lower = min(lambda_scaled[lambda_scaled > 0])
+    upper = max(lambda_scaled)
+  } else {
+    lower = lower_bound
+    upper = Inf
+  }
+  t0 = pmin(pmax(t0, lower), upper)
   
   # Caching, since `optim` calls `fn` and `gr` at the same points
   last_t = NULL
@@ -1289,7 +1306,7 @@ estimate_eigenvalues_QuEST <- function(lambda, n, quest_method = "LW2017",
   }
   
   optimum = stats::optim(par = t0, fn = fn, gr = gr, method = "L-BFGS-B",
-                         lower = lower_bound, control = control)
+                         lower = lower, upper = upper, control = control)
   
   # With quest_method = "LW2017", the discretized QuEST function is not
   # continuous at the points where the number of intervals of the support
