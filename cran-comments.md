@@ -4,6 +4,14 @@ UBSAN additional checks (clang-UBSAN, gcc-UBSAN and M1-SAN) in
 `src/bell_polynomials.cpp`. The binomial coefficients are now only computed up
 to the order that is needed, so that they always fit in a `long long`.
 
+It also removes the warnings that appeared when running the examples:
+
+* "Recycling array of length 1 in array-vector arithmetic is deprecated" in the
+  example of `GMV_ridge_shrinkage()`: a 1x1 matrix is now converted to a scalar.
+* "m is too large compared to p" in the example of
+  `Moore_Penrose_higher_order_shrinkage()`: the example now sets
+  `warn_large_m = FALSE`, since it uses a large `m` on purpose.
+
 
 ## Test environments
 
