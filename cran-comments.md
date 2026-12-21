@@ -1,6 +1,4 @@
 
-We fixed the issue with the DOI (there was a hyphen missing).
-
 
 ## Test environments
 
@@ -17,4 +15,4 @@ There is only one NOTE: New submission.
 
 
 ## Reverse dependencies
-There are no reverse dependencies, as this is a new package.
+There are no reverse dependencies.
