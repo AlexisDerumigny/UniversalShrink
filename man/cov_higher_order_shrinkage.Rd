@@ -7,11 +7,14 @@
 cov_higher_order_shrinkage(
   X,
   centeredCov = TRUE,
-  m,
+  m = "auto",
   verbose = 0,
   mpfr = FALSE,
   precBits = 2^16,
-  warn_large_m = TRUE
+  warn_large_m = TRUE,
+  m_max = 5,
+  epsilon = 0.01,
+  criterion = "relative_loss_decrease"
 )
 }
 \arguments{
@@ -23,11 +26,9 @@ is replaced by its sample counterpart. If \code{FALSE}, then the sample
 covariance matrix \eqn{\mathbf{S}_n} is computed assuming the mean vector is
 zero.}
 
-\item{m, warn_large_m}{\code{m} is the order of the shrinkage. It must be an
-integer large or equal to 0.
-For the asymptotic validity of the estimators, \code{p} should be (much) larger
-than \code{m}. If \code{warn_large_m = TRUE}, this requirement is checked, and a
-warning is raised when it may not be satisfied.}
+\item{m}{the order of the shrinkage. It must be an integer larger or equal
+to 0, or \code{"auto"} (the default) to select it from the data, see
+\code{m_max}, \code{epsilon} and \code{criterion} below.}
 
 \item{verbose}{a number indicating whether to print intermediary values and
 details about the progress of the computations. A value of \code{0} indicates
@@ -41,6 +42,32 @@ It is recommended to use this option for higher dimensions.}
 
 \item{precBits}{number of precBits used for floating point precision
 (only used if \code{mpfr = TRUE}).}
+
+\item{warn_large_m}{If \code{TRUE}, a warning is raised when \code{m} (or \code{m_max} if
+\code{m = "auto"}) is too large compared to \code{p}, as the asymptotic validity of the
+estimators requires \code{p} to be (much) larger than \code{m}.}
+
+\item{m_max, epsilon, criterion}{Parameters used for the data-driven
+selection of the order \code{m}, i.e. only when \code{m = "auto"}.
+The estimated loss of the estimators of orders \verb{0, 1, ..., m_max} is
+computed in one pass by a recursion, and the order is chosen according to
+\code{criterion}.
+
+\code{m_max} is the maximum order considered (default: 5).
+
+The default \code{criterion = "relative_loss_decrease"} selects the order \code{m}
+such that going from \code{m} to \code{m + 1} is the first step for which the
+relative improvement of the estimated loss is smaller than \code{epsilon}
+(default: 0.01).
+Alternatively, \code{criterion} can be a function \verb{function(path, ...)}
+taking the path computed by the package, a list containing in particular
+the vectors \code{m}, \code{loss_hat} and \code{rel_gain}, and returning the selected order
+(or \code{NA} if no order is selected).
+
+If no order meets the criterion, \code{m_max} is used, with a warning
+of class \code{MaxOrderReached_Warning}. If the recursion becomes numerically
+unstable before \code{m_max}, only the orders before the instability are
+considered, with a warning of class \code{NumericalInstability_Warning}.}
 }
 \value{
 An object of class
@@ -89,6 +116,14 @@ This procedure ensures that the loss
 \eqn{||\mathbf{S}_{n;HOS}(m)-\boldsymbol{\Sigma}||^2_F}
 is asymptotically minimized with probability one.
 }
+\details{
+When \code{m = "auto"}, the estimated loss \eqn{\hat{L}_2(m)} of the
+estimator of order \code{m} is nondecreasing in \code{m}, and satisfies a recursion
+that allows to compute it for all orders up to \code{m_max} at once.
+The returned object then additionally contains the selected \code{m} and
+a data frame \code{selection} with the columns \code{m}, \code{loss_hat} (the estimated
+loss) and \code{rel_gain} (its relative increase from order \code{m - 1} to \code{m}).
+}
 \examples{
 p = 100
 n = 20
@@ -104,6 +139,12 @@ estimatedCov_QIS = cov_quadratic_inverse_shrinkage(X)
 Losses(estimatedCov_sample, Sigma, type = "covariance")
 Losses(estimatedCov_analytical, Sigma)
 Losses(estimatedCov_QIS, Sigma)
+
+# Data-driven choice of the order m
+estimatedCov_auto = cov_higher_order_shrinkage(X, m = "auto", m_max = 4,
+                                               warn_large_m = FALSE)
+estimatedCov_auto$m
+estimatedCov_auto$selection
 
 for (m in 0:3){
   estimatedCov_shrink_higher = cov_higher_order_shrinkage(X, m = m)
