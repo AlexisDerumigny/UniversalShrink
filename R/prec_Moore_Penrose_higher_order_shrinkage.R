@@ -564,10 +564,12 @@ compute_M_MoorePenrose_psmall <- function(
 #' for (m in 0:3){
 #'   cat("m = ", m, "\n")
 #'   prec_higher_order_shrinkage_Cent = 
-#'       Moore_Penrose_higher_order_shrinkage(X, m = m, centeredCov = TRUE)
+#'       Moore_Penrose_higher_order_shrinkage(X, m = m, centeredCov = TRUE,
+#'         warn_large_m = FALSE)
 #'       
 #'   prec_higher_order_shrinkage_NoCent = 
-#'       Moore_Penrose_higher_order_shrinkage(X, m = m, centeredCov = FALSE)
+#'       Moore_Penrose_higher_order_shrinkage(X, m = m, centeredCov = FALSE,
+#'         warn_large_m = FALSE)
 #'       
 #'   print(LossFrobenius2(prec_higher_order_shrinkage_Cent, Sigma))
 #'   
