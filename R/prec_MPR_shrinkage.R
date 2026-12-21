@@ -225,10 +225,10 @@ selectOptimizationType <- function (t, alpha, beta)
     if (!is.null(alpha) || !is.null(beta)){
       warning(UniversalShrink_warning_condition_base(
         message = paste0(
-          "The input t is NULL,",
-          "but (at least) one of alpha and/or beta is provided:",
+          "The input t is NULL, ",
+          "but (at least) one of alpha and/or beta is provided: ",
           "alpha = ", deparse(alpha), ", beta = ", deparse(beta), ".\n",
-          "Therefore optimization in t is done, and alpha and/or beta are ignored.",
+          "Therefore optimization in t is done, and alpha and/or beta are ignored. ",
           "If you want t, alpha and beta to be used, please also specify t."
         ), subclass = "MissingArgumentWarning") )
       
