@@ -214,7 +214,7 @@ loss_GMV_ridge_shrinkage  <- function(S, iS_ridge, eta, ones, b, p, c_n, verbose
   d2 = BNP2024_estimator_d2(iS_ridge = iS_ridge, eta = eta, vhat = vhat)
   
   # Term b^T S_n b
-  bSb = t(b) %*% S %*% b
+  bSb = as.numeric(t(b) %*% S %*% b)
   numerator_term2 = d1 / ( (1 + eta) * sum(iS_ridge) )
   numerator = (bSb - numerator_term2) * (1 - numerator_term2 / bSb)
   
@@ -319,7 +319,7 @@ BNP2024_alpha_optimal <- function(S, iS_ridge, eta, ones, b, p, c_n, verbose){
   d2 = BNP2024_estimator_d2(iS_ridge = iS_ridge, eta = eta, vhat = vhat)
   
   # Term b^T S_n b
-  bSb = t(b) %*% S %*% b
+  bSb = as.numeric(t(b) %*% S %*% b)
   numerator_term2 = d1 / ( (1 + eta) * sum(iS_ridge) )
   numerator = bSb - numerator_term2
   
