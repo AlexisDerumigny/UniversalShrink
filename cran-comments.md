@@ -15,8 +15,7 @@ to the order that is needed, so that they always fit in a `long long`.
 
 
 ## R CMD check results
-There were no ERRORs nor WARNINGs.
-There were no NOTEs.
+There were no ERRORs nor WARNINGs nor NOTEs.
 
 
 ## Reverse dependencies
