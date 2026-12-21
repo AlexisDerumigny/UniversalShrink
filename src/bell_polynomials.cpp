@@ -2,11 +2,16 @@
 using namespace Rcpp;
 
 
-const int MAXN = 100;
+// C(67, 33) does not fit in a long long, so binomial coefficients
+// can only be computed exactly up to n = 66.
+const int MAXN = 66;
 long long C[MAXN + 1][MAXN + 1];
 
-void precompute_combinations() {
-  for (int n = 0; n <= MAXN; n++) {
+// Fill the table of binomial coefficients C(n, r) for 0 <= r <= n <= nmax.
+// The table is computed once before the main loop of bellPolynomials,
+// instead of computing each coefficient on demand inside that loop.
+void precompute_combinations(int nmax) {
+  for (int n = 0; n <= nmax; n++) {
     C[n][0] = C[n][n] = 1;
     for (int r = 1; r < n; r++) {
       C[n][r] = C[n-1][r-1] + C[n-1][r];
@@ -26,10 +31,14 @@ void precompute_combinations() {
 // [[Rcpp::export]]
 NumericMatrix bellPolynomials(NumericVector x, int verbose) {
   
-  precompute_combinations();
-  
   int m = x.length();
-  
+  if (m > MAXN + 1) {
+    stop("bellPolynomials: x must have length at most %i.", MAXN + 1);
+  }
+
+  // Only rows 0, ..., m - 1 of the table are used below.
+  precompute_combinations(m - 1);
+
   // Elements of this matrix are B(n,k)
   NumericMatrix B(m + 1, m + 1);
   
