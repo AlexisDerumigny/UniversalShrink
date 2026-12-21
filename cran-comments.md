@@ -1,5 +1,8 @@
 
-We fixed the issue with the DOI (there was a hyphen missing).
+This is a patch release fixing the signed integer overflow reported by the
+UBSAN additional checks (clang-UBSAN, gcc-UBSAN and M1-SAN) in
+`src/bell_polynomials.cpp`. The binomial coefficients are now only computed up
+to the order that is needed, so that they always fit in a `long long`.
 
 
 ## Test environments
@@ -13,8 +16,8 @@ We fixed the issue with the DOI (there was a hyphen missing).
 
 ## R CMD check results
 There were no ERRORs nor WARNINGs.
-There is only one NOTE: New submission.
+There were no NOTEs.
 
 
 ## Reverse dependencies
-There are no reverse dependencies, as this is a new package.
+There are no reverse dependencies.
