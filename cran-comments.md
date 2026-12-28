@@ -4,6 +4,11 @@ UBSAN additional checks (clang-UBSAN, gcc-UBSAN and M1-SAN) in
 `src/bell_polynomials.cpp`. The binomial coefficients are now only computed up
 to the order that is needed, so that they always fit in a `long long`.
 
+It also fixes the NOTE "Please ensure forceSymbols = TRUE" on native routine
+registration, reported by the r-devel-linux-x86_64-fedora checks: the package
+now calls `R_forceSymbols(dll, TRUE)` when it is loaded, and calls its native
+routine via the registered symbol.
+
 It also removes the warnings that appeared when running the examples:
 
 * "Recycling array of length 1 in array-vector arithmetic is deprecated" in the
