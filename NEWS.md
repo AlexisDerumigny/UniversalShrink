@@ -7,6 +7,10 @@
   order that is needed, and `bellPolynomials()` gives an error for inputs of
   length larger than 67. The results are unchanged.
 
+* Native routines are now called via their registered symbols, and
+  `R_forceSymbols()` is called when loading the package (reported by the CRAN
+  check on native routine registration).
+
 
 # UniversalShrink 0.1.1
 

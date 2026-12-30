@@ -7,7 +7,7 @@
 #'
 #'
 #' @importFrom Rcpp evalCpp
-#' @useDynLib UniversalShrink
+#' @useDynLib UniversalShrink, .registration = TRUE
 #' @name UniversalShrink
 #' @noRd
 NULL
