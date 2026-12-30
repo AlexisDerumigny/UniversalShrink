@@ -47,10 +47,24 @@
 #' @inheritParams cov_with_centering
 #' @param Sigma true covariance matrix
 #' 
-#' @template param-m
+#' @param m the order of the shrinkage. It must be an integer larger or equal
+#' to 0, or `"auto"` (the default) to select it from the data, see 
+#' `m_max`, `epsilon` and `criterion` below. 
+#' @param warn_large_m If `TRUE`, a warning is raised when `m` (or `m_max` if
+#' `m = "auto"`) is too large compared to `p`, as the asymptotic validity of the
+#' estimators requires `p` to be (much) larger than `m`.
+#' 
+#' @template param-m-selection
 #' @template param-mpfr
 #' 
 #' @template returns-EstimatedCovarianceMatrix
+#' 
+#' @details
+#' When `m = "auto"`, the selection is based on the oracle loss, which is
+#' computed with the true `Sigma`, for the orders `0, ..., m_max` at once by a
+#' recursion. The returned object additionally contains the selected `m` and 
+#' a data frame `selection` with the columns `m`, `loss_hat` (the oracle loss)
+#' and `rel_gain` (its relative increase from order `m - 1` to `m`).
 #' 
 #' @examples
 #' p = 300
@@ -67,6 +81,12 @@
 #' Losses(estimatedCov_sample, Sigma, type = "covariance")
 #' Losses(estimatedCov_analytical, Sigma)
 #' Losses(estimatedCov_QIS, Sigma)
+#' 
+#' # Data-driven choice of the order m, based on the oracle loss
+#' oracle_auto = cov_oracle_higher_order_shrinkage(X, Sigma = Sigma, m = "auto",
+#'                                                 m_max = 3)
+#' oracle_auto$m
+#' oracle_auto$selection
 #' 
 #' for (m in 0:5){
 #'   estimatedCov_shrink_higher = cov_higher_order_shrinkage(X, m = m)
@@ -92,8 +112,9 @@
 #' 
 #' @export
 cov_oracle_higher_order_shrinkage  <- function(
-    X, centeredCov = TRUE, m, Sigma, verbose = 0,
-    mpfr = FALSE, precBits = 2^16, warn_large_m = TRUE)
+    X, centeredCov = TRUE, m = "auto", Sigma, verbose = 0,
+    mpfr = FALSE, precBits = 2^16, warn_large_m = TRUE,
+    m_max = 5, epsilon = 0.01, criterion = "relative_loss_decrease")
 {
   call_ = match.call()
   
@@ -105,7 +126,6 @@ cov_oracle_higher_order_shrinkage  <- function(
   # Get sizes of X
   n = nrow(X)
   p = ncol(X)
-  check_large_m(warn = warn_large_m, p = p, m = m)
   c_n = concentr_ratio(n = n, p = p, centeredCov = centeredCov, verbose = verbose)
   
   # Identity matrix of size p
@@ -114,8 +134,27 @@ cov_oracle_higher_order_shrinkage  <- function(
   # Sample covariance matrix
   S <- cov_with_centering(X = X, centeredCov = centeredCov)
   
-  if (verbose > 0){
-    cat("*  m = ", m, "\n")
+  selection = NULL
+  if (identical(m, "auto")){
+    check_large_m(warn = warn_large_m, p = p, m = m_max, call = call_)
+    
+    path = compute_cov_oracle_hos_path(
+      S = S, Sigma = Sigma, m_max = m_max, verbose = verbose,
+      mpfr = mpfr, precBits = precBits)
+    m = select_m_from_path(path, criterion = criterion, m_max = m_max,
+                           epsilon = epsilon, call = call_)
+    selection = data.frame(
+      m = path$m, loss_hat = path$loss_hat, rel_gain = path$rel_gain)
+    
+    if (verbose > 0){
+      cat("*  Selected m = ", m, "\n")
+    }
+  } else {
+    check_large_m(warn = warn_large_m, p = p, m = m, call = call_)
+    
+    if (verbose > 0){
+      cat("*  m = ", m, "\n")
+    }
   }
   
   list_power_S = list()
@@ -161,10 +200,52 @@ cov_oracle_higher_order_shrinkage  <- function(
     call = call_,
     invM = estimatedM$invM,
     hm = estimatedM$hm,
-    alpha = alpha
+    alpha = alpha,
+    m = m,
+    selection = selection
   )
   
   return (result)
+}
+
+
+# Path of the oracle higher-order shrinkage estimators of the covariance
+# matrix of orders 0, ..., m_max, see `compute_hos_path()`.
+compute_cov_oracle_hos_path <- function(S, Sigma, m_max, verbose = 0,
+                                        mpfr = FALSE, precBits = 2^16)
+{
+  p = nrow(S)
+  
+  # hm[k + 1] = tr(Sigma S^k) / p, for k = 0, ..., m_max
+  hm = rep(NA_real_, m_max + 1)
+  power_Sigma_S = Sigma
+  for (k in seq_len(m_max + 1)){
+    if (k > 1){
+      power_Sigma_S = S %*% power_Sigma_S
+    }
+    hm[k] = tr(power_Sigma_S) / p
+  }
+  
+  if (m_max == 0){
+    return (compute_hos_path(hm = hm, all_tr = numeric(0), M00 = 1,
+                             L0 = hm[1]^2, loss_direction = "increasing"))
+  }
+  
+  list_power_S = list()
+  power_S = S
+  for (k in seq_len(2 * m_max)){
+    if (k > 1){
+      power_S = power_S %*% S
+    }
+    list_power_S[[k]] <- power_S
+  }
+  all_tr = compute_trace_power_matrix(list_power_S = list_power_S,
+                                      m = 2 * m_max, verbose = verbose - 1)
+  
+  return (compute_hos_path(
+    hm = hm, all_tr = all_tr / p, M00 = 1, L0 = hm[1]^2,
+    loss_direction = "increasing", verbose = verbose,
+    mpfr = mpfr, precBits = precBits))
 }
 
 

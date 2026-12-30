@@ -6,7 +6,7 @@
 \usage{
 prec_oracle_higher_order_shrinkage(
   X,
-  m,
+  m = "auto",
   Sigma,
   nameEstimator,
   t = NULL,
@@ -15,13 +15,18 @@ prec_oracle_higher_order_shrinkage(
   verbose = 0,
   optimizationControls = NULL,
   mpfr = FALSE,
-  precBits = 2^16
+  precBits = 2^16,
+  m_max = 5,
+  epsilon = 0.01,
+  criterion = "relative_loss_decrease"
 )
 }
 \arguments{
 \item{X}{data matrix (rows are observations, columns are features).}
 
-\item{m}{the order of the shrinkage. It must be an integer, at least 0.}
+\item{m}{the order of the shrinkage. It must be an integer, at least 0,
+or \code{"auto"} (the default) to select it from the data, jointly with \code{t} if
+it is not provided, see \code{m_max}, \code{epsilon} and \code{criterion} below.}
 
 \item{Sigma}{true covariance matrix}
 
@@ -98,6 +103,28 @@ It is recommended to use this option for higher dimensions.}
 
 \item{precBits}{number of precBits used for floating point precision
 (only used if \code{mpfr = TRUE}).}
+
+\item{m_max, epsilon, criterion}{Parameters used for the data-driven
+selection of the order \code{m}, i.e. only when \code{m = "auto"}.
+The estimated loss of the estimators of orders \verb{0, 1, ..., m_max} is
+computed in one pass by a recursion, and the order is chosen according to
+\code{criterion}.
+
+\code{m_max} is the maximum order considered (default: 5).
+
+The default \code{criterion = "relative_loss_decrease"} selects the order \code{m}
+such that going from \code{m} to \code{m + 1} is the first step for which the
+relative improvement of the estimated loss is smaller than \code{epsilon}
+(default: 0.01).
+Alternatively, \code{criterion} can be a function \verb{function(path, ...)}
+taking the path computed by the package, a list containing in particular
+the vectors \code{m}, \code{loss_hat} and \code{rel_gain}, and returning the selected order
+(or \code{NA} if no order is selected).
+
+If no order meets the criterion, \code{m_max} is used, with a warning
+of class \code{MaxOrderReached_Warning}. If the recursion becomes numerically
+unstable before \code{m_max}, only the orders before the instability are
+considered, with a warning of class \code{NumericalInstability_Warning}.}
 }
 \value{
 The estimated precision matrix, i.e. an estimator of the inverse
@@ -162,6 +189,19 @@ L_{n;2}^\#(m,t)
 For the Moore-Penrose estimator, the regularization
 parameter is not required.
 }
+\details{
+When \code{m = "auto"}, the selection is based on the oracle loss, which is
+computed with the true \code{Sigma}, for the orders \verb{0, ..., m_max} at once by a
+recursion. For the ridge and Moore-Penrose-ridge baseline estimators,
+\code{m} and \code{t} are selected jointly on a grid, in the same way as in
+\code{\link[=ridge_higher_order_shrinkage]{ridge_higher_order_shrinkage()}} and \code{\link[=MPR_higher_order_shrinkage]{MPR_higher_order_shrinkage()}}: the
+grid is \code{t} if it is provided, otherwise \code{optimizationControls$grid} if
+it is provided, and the default grid of the package if not.
+The returned object additionally contains the selected \code{m} and
+a data frame \code{selection} with the columns \code{m}, \code{loss_hat} (the oracle loss,
+minimized over the grid if there is one), \code{rel_gain} (the quantity compared
+to \code{epsilon}) and, for the ridge and Moore-Penrose-ridge estimators, \code{t_hat}.
+}
 \examples{
 
 n = 50
@@ -175,6 +215,13 @@ Sigma = H \%*\% diag(seq(1, 0.02, length.out = p)) \%*\% t(H)
 
 # Generate example dataset
 X <- MASS::mvrnorm(n = n, mu = mu, Sigma=Sigma)
+
+# Data-driven choice of the order m, based on the oracle loss
+oracle_auto = prec_oracle_higher_order_shrinkage(
+    X = X, Sigma = Sigma, nameEstimator = "Moore-Penrose", m = "auto",
+    m_max = 3)
+oracle_auto$m
+oracle_auto$selection
 
 for (m in 0:3){
   cat("\nm = ", m, "\n")
